@@ -1,0 +1,42 @@
+#!/usr/bin/env node
+// Gera worker.js (arquivo único p/ Cloudflare) embutindo framework +
+// orquestrador + rotas Dinka02 + página. Publicar é passo separado
+// (ver PUBLICACAO.md): só com banco Neon Dinka02 criado e configurar
+// A–F preenchida; secrets DATABASE_URL/ADMIN_TOKEN nunca no código.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const raiz = path.join(__dirname, '..');
+const { CONFIG } = require(path.join(raiz, 'api', 'dinka02.cjs'));
+
+function embutir(arquivo, nome, retorno) {
+  const codigo = fs.readFileSync(path.join(raiz, 'api', arquivo), 'utf8')
+    .replace(/if \(typeof module !== 'undefined'[\s\S]*$/, '');
+  return 'const ' + nome + ' = (() => {\n' + codigo +
+    '\nreturn ' + retorno + ';\n})();\n';
+}
+
+const pagina = fs.readFileSync(path.join(raiz, 'public', 'index.html'), 'utf8');
+const worker =
+  '// dinka02-api Worker ' + CONFIG.versao + ' — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.\n' +
+  embutir('neon.cjs', '__neon', '{ sqlNeon }') +
+  embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
+  embutir('nucleo.cjs', '__nucleo', '{ criarApi }') +
+  embutir('orquestrador.cjs', '__orq',
+    '{ REGRAS_CANAL, ESTADOS_PUBLICACAO, TRANSICOES, podeTransitar, transitar, adaptar, validarContencao, montarFila }') +
+  embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
+  'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
+  'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
+  'const __api = __nucleo.criarApi(__config);\n' +
+  'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });\n' +
+  'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq });\n' +
+  'export default { async fetch(req, env) {\n' +
+  '  const caminho = new URL(req.url).pathname;\n' +
+  '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +
+  '  r = await __d02.tratar(req, env); if (r) return r;\n' +
+  "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +
+  "  return new Response(__pagina, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });\n" +
+  '} };\n';
+
+fs.writeFileSync(path.join(raiz, 'worker.js'), worker);
+console.log('worker.js gerado (' + worker.length + ' bytes), versão ' + CONFIG.versao);

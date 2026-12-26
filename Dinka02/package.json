@@ -1,0 +1,11 @@
+{
+  "name": "dinka02",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dinka02 — orquestração de lojas, marketplaces, CRM, ERP e publicações do Renato",
+  "scripts": {
+    "start": "node api/servidor.cjs",
+    "test": "node test/teste.cjs",
+    "worker": "node ferramentas/gerar-worker.cjs"
+  }
+}

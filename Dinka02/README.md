@@ -1,0 +1,60 @@
+# Dinka02 — orquestração de lojas, marketplaces e publicações
+
+Projeto novo do Renato (26/12/2026), **sem mexer no Dinka01** (antes
+Nexo). Referência de mercado investigada: dinka.com / aidinka.com —
+ecossistema "tudo em um" (ERP, CRM, marketplaces, logística, fiscal,
+marketing). O Dinka02 faz **melhor no que importa para o Renato**, sem
+copiar código nem marca de ninguém:
+
+- **Orquestrador de Publicações único**: uma publicação nasce uma vez e
+  é adaptada por canal (Facebook, Instagram, TikTok, YouTube, WhatsApp,
+  e-mail, marketplaces, sites tipo Wix), com agenda, fila e estado por
+  rede. Nos exemplos, rede social é módulo solto; aqui é o centro.
+- **Trava de aprovação**: nada é postado sem aprovação do Renato — a
+  máquina de estados nem permite o caminho. Mesmo aprovado, o sistema
+  só prepara o pacote por canal (`preparada_sem_postar`); postar exige
+  canal vinculado + aprovação por canal.
+- **Contenção integrada**: canal principal/reserva, conta nova aquece
+  sem link de venda, preço da publicação = preço do checkout, promessa
+  proibida barrada, bloqueio registrado com causa e lição.
+- **As lojas dele no centro** (Motos03, Kaiross01, Logzz02,
+  InvistaTop01): promover produtos das próprias lojas; fontes
+  (Logzz, fornecedores, marketplaces) substituíveis.
+
+## Telas
+
+Dashboard · Lojas · Marketplaces · Produtos · CRM (funil) · ERP básico
+(pedidos, contas, estoque) · **Orquestrador de Publicações** (nova
+publicação, adaptação por canal, agenda, fila, estado por rede) ·
+Canais e Contenção (Casa Prática, marketplaces, 4 sites tipo Wix) ·
+Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca
+exibido). Erro fica fixo e copiável; sucesso some em 6 segundos.
+
+Cada objeto da tela chama a API pelos próprios métodos
+(`ObjetoLojas.listar()`, `ObjetoPublicacoes.preparar()`...), padrão VFP.
+
+## Rodar local
+
+```bash
+node api/servidor.cjs   # http://localhost:3412  (Admin em /admin)
+node test/teste.cjs     # 11 testes, sem banco e sem postar nada
+```
+
+Sem `DATABASE_URL` no ambiente, o site abre em **demonstração local**
+com os dados do seed marcados na tela: nada é gravado, nada é postado.
+
+## Arquitetura (padrão Renato)
+
+- Cloudflare Worker (`worker.js`, gerado por
+  `ferramentas/gerar-worker.cjs`) + Neon Postgres próprio do projeto.
+- Framework comum embutido em `api/` (`nucleo`, `configurar`, `neon`)
+  + `api/orquestrador.cjs` (lógica pura, testável) + `api/dinka02.cjs`
+  (rotas próprias). Leitura pública só de lojas/canais/produtos;
+  escrita só Admin; tabela `configurar` bloqueada na API genérica.
+- Banco: `db/schema.sql` + `db/seed.sql` (lojas, canais Casa Prática
+  a criar, marketplaces, 4 sites, produtos verificados, publicação
+  teste preparada aguardando aprovação).
+- Código no GitHub `linkportal/Dinka` (pasta `Dinka02/`), sem tocar no
+  que já existe lá. Publicação: ver `PUBLICACAO.md`.
+- Espaço Muse "Dinka02": conteúdo pronto em `ESPACO-DINKA02.md`.
+- Prompt original: `PROMPT-ORIGINAL.md` (revisão 1).

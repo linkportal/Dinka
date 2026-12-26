@@ -1,0 +1,57 @@
+// Dinka02 local: site + Admin + API num servidor Node sem dependências.
+// Rodar: node api/servidor.cjs   (porta 3412; DATABASE_URL/ADMIN_TOKEN
+// vêm do ambiente — nunca do código, nunca do chat)
+// Sem DATABASE_URL o site abre em modo demonstração (dados de exemplo
+// na tela, nada gravado, nada postado).
+'use strict';
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { criarApi } = require('./nucleo.cjs');
+const { criarConfigurar, lojaSql } = require('./configurar.cjs');
+const { sqlNeon } = require('./neon.cjs');
+const orquestrador = require('./orquestrador.cjs');
+const { criarDinka02, CONFIG } = require('./dinka02.cjs');
+
+const pagina = fs.readFileSync(
+  path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const config = Object.assign({}, CONFIG, { paginas: { index: pagina, admin: pagina } });
+
+function montarManipulador() {
+  const api = criarApi(config);
+  const configurar = criarConfigurar({ loja: lojaSql(sqlNeon), workerNome: config.servico });
+  const dinka02 = criarDinka02({ sqlNeon, orquestrador });
+  return async function tratar(req, env) {
+    const caminho = new URL(req.url).pathname;
+    let r = await configurar.tratar(req, env);
+    if (r) return r;
+    r = await dinka02.tratar(req, env);
+    if (r) return r;
+    if (caminho.startsWith('/api/')) return api.tratar(req, env);
+    return new Response(pagina, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  };
+}
+
+function criarServidor(porta) {
+  const tratar = montarManipulador();
+  return http.createServer(async (req, res) => {
+    const partes = [];
+    for await (const p of req) partes.push(p);
+    const pedido = new Request('http://localhost:' + (porta || 3412) + req.url, {
+      method: req.method, headers: req.headers,
+      body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(partes),
+    });
+    const resposta = await tratar(pedido, process.env);
+    res.writeHead(resposta.status, Object.fromEntries(resposta.headers.entries()));
+    res.end(Buffer.from(await resposta.arrayBuffer()));
+  });
+}
+
+if (require.main === module) {
+  const porta = process.env.PORT || 3412;
+  criarServidor(porta).listen(porta, () =>
+    console.log('Dinka02 ' + config.versao + ' em http://localhost:' + porta +
+      ' — Admin em /admin' +
+      (process.env.DATABASE_URL ? ' (banco Neon)' : ' (demonstração, sem banco)')));
+}
+module.exports = { criarServidor, montarManipulador, config };
