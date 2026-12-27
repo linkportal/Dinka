@@ -27,6 +27,8 @@ const worker =
   embutir('sincronizar.cjs', '__sinc', '{ mapearProdutoMotos, PRODUTOS_LOGZZ_VERIFICADOS }') +
   embutir('catalogo.cjs', '__catalogo', '{ FONTES, SQL_CATEGORIAS, sincronizarCatalogo }') +
   embutir('inbox.cjs', '__inbox', '{ criarInbox }') +
+  embutir('calendario.cjs', '__calendario', '{ criarCalendario }') +
+  embutir('erp.cjs', '__erp', '{ criarErp }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
@@ -34,9 +36,13 @@ const worker =
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });\n' +
   'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc, catalogo: __catalogo });\n' +
   'const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });\n' +
+  'const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });\n' +
+  'const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
   '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +
+  '  r = await __calApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __erpApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +

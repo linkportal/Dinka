@@ -365,3 +365,87 @@ create table if not exists inbox_importacoes (
   dados jsonb default '{}'::jsonb,
   criado_em timestamptz default now()
 );
+-- Dinka02 — ERP/CRM (trecho de schema, idempotente).
+-- Rodar DEPOIS de db/schema.sql e db/inbox.sql.
+-- Conferido contra db/schema.sql: `pedidos` já existe com loja_id,
+-- cliente_id, produto_id, canal, valor, comissao, estado, dados,
+-- criado_em, atualizado_em — faltam só fonte/origem_id (chave de
+-- sincronização, mesmo padrão de produtos/categorias) e
+-- sincronizado_em. `compras` não existia. Nada é apagado aqui.
+-- Segredos NÃO moram aqui: ficam nos secrets do Worker / configurar.
+
+-- Pedidos vindos de outra loja (ex.: Motos03 order_headers) entram
+-- com fonte+origem_id e upsert idempotente; pedido manual fica com
+-- origem_id null e não colide (índice único parcial, igual produtos).
+alter table pedidos add column if not exists fonte text default '';
+alter table pedidos add column if not exists origem_id text;
+alter table pedidos add column if not exists dados jsonb default '{}'::jsonb;
+alter table pedidos add column if not exists sincronizado_em timestamptz;
+create unique index if not exists pedidos_fonte_origem_idx
+  on pedidos (fonte, origem_id) where origem_id is not null;
+create index if not exists pedidos_estado_idx
+  on pedidos (estado, criado_em desc);
+create index if not exists pedidos_cliente_origem_idx
+  on pedidos ((dados->>'cliente_origem_id'))
+  where dados->>'cliente_origem_id' is not null;
+
+-- Compras (ex.: Motos03 purchase_orders): uma linha por compra da
+-- origem, upsert por fonte+origem_id. Item/fornecedor detalhado vai
+-- em dados (sem dado pessoal além do nome do fornecedor/cliente).
+create table if not exists compras (
+  id bigint generated always as identity primary key,
+  fonte text not null default '',          -- motos03 | manual | fornecedor
+  origem_id text,                          -- id na origem (null = manual)
+  fornecedor text default '',
+  estado text default 'pedida',            -- rascunho|pedida|parcial|recebida|cancelada
+  valor numeric default 0,
+  prevista_em timestamptz,                 -- previsão de entrega na origem
+  recebida_em timestamptz,                 -- recebimento na origem, se houver
+  dados jsonb default '{}'::jsonb,
+  sincronizado_em timestamptz,
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now(),
+  unique (fonte, origem_id)
+);
+create index if not exists compras_estado_idx
+  on compras (estado, criado_em desc);
+create index if not exists compras_fornecedor_idx
+  on compras (lower(fornecedor));
+
+-- Estoque baixo lê produtos.dados->>'stock' (gravado pelo catálogo);
+-- índice parcial acelera a consulta sem tabela nova.
+create index if not exists produtos_estoque_idx
+  on produtos (((dados->>'stock')::numeric))
+  where dados->>'stock' ~ '^-?[0-9]+(\.[0-9]+)?$';
+-- Dinka02 — Calendário/fila/métricas das publicações (trecho de schema,
+-- idempotente). Rodar DEPOIS de db/schema.sql (usa publicacoes e canais).
+-- Calendário e fila não têm tabela nova: leem publicacoes +
+-- publicacao_canais + canais. A tabela nova é só o registro MANUAL de
+-- métricas (o que o Renato viu no canal): nada aqui posta, agenda ou
+-- busca número em rede social. Segredos não moram aqui.
+
+create table if not exists publicacao_metricas (
+  id bigint generated always as identity primary key,
+  publicacao_id bigint not null references publicacoes(id) on delete cascade,
+  canal_id bigint references canais(id) on delete set null, -- null = sem canal especificado
+  visualizacoes bigint not null default 0 check (visualizacoes >= 0),
+  cliques bigint not null default 0 check (cliques >= 0),
+  respostas bigint not null default 0 check (respostas >= 0),
+  pedidos bigint not null default 0 check (pedidos >= 0),
+  receita numeric(14,2) not null default 0 check (receita >= 0),
+  observacao text default '',
+  origem text not null default 'manual'
+    check (origem in ('manual', 'importacao', 'adaptador')),
+  registrado_em timestamptz not null default now(), -- quando o número foi observado
+  dados jsonb default '{}'::jsonb,
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now()
+);
+
+-- Lista/total por publicação (rota GET /api/publicacoes/:id/metricas).
+create index if not exists publicacao_metricas_publicacao_idx
+  on publicacao_metricas (publicacao_id, registrado_em desc);
+-- Quebra por canal e filtro ?canal_id=.
+create index if not exists publicacao_metricas_canal_idx
+  on publicacao_metricas (canal_id, registrado_em desc)
+  where canal_id is not null;

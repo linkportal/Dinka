@@ -34,6 +34,36 @@ const PROMESSAS_PROIBIDAS = [
   'antes e depois', 'sem risco nenhum',
 ];
 
+// Modelos padrão de resposta WhatsApp (pt-BR). Sem preço fixo nem
+// promessa irreal: preço/produto/link entram por variável na hora do
+// rascunho, e o rascunho ainda passa pela validação e pela aprovação.
+const MODELOS_WHATSAPP_PADRAO = [
+  { nome: 'WhatsApp — Saudação', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Tudo bem? Obrigado pelo contato. ' +
+      'Como posso ajudar você hoje?' },
+  { nome: 'WhatsApp — Preço e condição', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! O {{produto}} está por {{preco}}. ' +
+      'Esse é o valor que aparece na finalização do pedido; se quiser, ' +
+      'te passo o link para você conferir com calma antes de confirmar.' },
+  { nome: 'WhatsApp — Link do pedido', canal: 'whatsapp',
+    texto: 'Te passo o link do {{produto}} para você ver preço, prazo e ' +
+      'condições direto na página, sem compromisso: {{link}}' },
+  { nome: 'WhatsApp — Entrega e pagamento na entrega', canal: 'whatsapp',
+    texto: 'Funciona assim: você faz o pedido pelo link e, quando essa ' +
+      'opção estiver disponível para o seu endereço, o pagamento é feito ' +
+      'na entrega. Confira o valor total e as condições na finalização ' +
+      'antes de confirmar, por favor.' },
+  { nome: 'WhatsApp — Pós-venda', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Passando para saber se chegou tudo ' +
+      'certinho com o {{produto}} e se precisa de alguma ajuda. Se tiver ' +
+      'qualquer problema, me conta por aqui que eu verifico para você.' },
+  { nome: 'WhatsApp — Contenção e recuperação', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Tivemos um problema técnico no nosso ' +
+      'canal anterior e este é o nosso número oficial de atendimento. Se ' +
+      'você estava falando com a gente, pode continuar por aqui. ' +
+      'Desculpe o transtorno.' },
+];
+
 // ---------- lógica pura (testável sem banco) ----------
 
 function normalizarTelefone(valor) {
@@ -230,12 +260,172 @@ function validarRascunho(texto, opcoes) {
 
 function aplicarModelo(textoModelo, contato) {
   const c = contato || {};
+  const d = (c.dados && typeof c.dados === 'object') ? c.dados : {};
   const primeiro = String(c.nome || '').trim().split(/\s+/)[0] || '';
+  // Produto/preço/link: sem valor conhecido, mantém a variável visível
+  // para o Renato preencher — nunca inventa preço nem apaga a lacuna.
+  const produto = c.produto || d.produto || '';
+  const link = c.link || d.link || '';
+  let preco = c.preco != null ? c.preco : d.preco;
+  if (typeof preco === 'number' && !Number.isNaN(preco)) {
+    preco = 'R$ ' + preco.toFixed(2).replace('.', ',');
+  }
+  preco = preco == null ? '' : String(preco).trim();
   return String(textoModelo || '')
     .replace(/\{\{\s*nome\s*\}\}/gi, c.nome || '')
     .replace(/\{\{\s*primeiro_nome\s*\}\}/gi, primeiro)
     .replace(/\{\{\s*telefone\s*\}\}/gi, c.telefone || '')
-    .replace(/\{\{\s*email\s*\}\}/gi, c.email || '');
+    .replace(/\{\{\s*email\s*\}\}/gi, c.email || '')
+    .replace(/\{\{\s*produto\s*\}\}/gi, produto || '{{produto}}')
+    .replace(/\{\{\s*preco\s*\}\}/gi, preco || '{{preco}}')
+    .replace(/\{\{\s*link\s*\}\}/gi, link || '{{link}}');
+}
+
+function normalizarNome(valor) {
+  return semAcento(valor).replace(/\s+/g, ' ');
+}
+
+// Contato já fundido em outro (deduplicar): fica na tabela como
+// histórico, fora de qualquer nova fusão/enriquecimento.
+function contatoMesclado(contato) {
+  const d = (contato && contato.dados) || {};
+  return d.estado === 'mesclado' || d.mesclado_para_id != null ||
+    d.mesclado_para != null;
+}
+
+// Agrupa contatos duplicados por telefone normalizado OU e-mail
+// normalizado (transitivo: A=B pelo telefone e B=C pelo e-mail vira
+// um grupo só). Função pura: não altera a entrada. O principal de
+// cada grupo é o mais antigo (criado_em, depois menor id).
+function agruparDuplicados(contatos) {
+  const lista = (Array.isArray(contatos) ? contatos : [])
+    .filter((c) => c && c.id != null && !contatoMesclado(c))
+    .slice()
+    .sort((a, b) => {
+      const ta = Date.parse(a.criado_em || ''), tb = Date.parse(b.criado_em || '');
+      if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+      return Number(a.id) - Number(b.id);
+    });
+  const pai = lista.map((_, i) => i);
+  const raiz = (i) => { while (pai[i] !== i) { pai[i] = pai[pai[i]]; i = pai[i]; } return i; };
+  const unir = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[rb] = ra; };
+  const primeiroPorChave = new Map();
+  lista.forEach((c, i) => {
+    const tel = normalizarTelefone(c.telefone);
+    const email = normalizarEmail(c.email);
+    for (const chave of [tel && 'telefone:' + tel, email && 'email:' + email]) {
+      if (!chave) continue;
+      if (primeiroPorChave.has(chave)) unir(primeiroPorChave.get(chave), i);
+      else primeiroPorChave.set(chave, i);
+    }
+  });
+  const grupos = new Map();
+  lista.forEach((c, i) => {
+    const r = raiz(i);
+    if (!grupos.has(r)) grupos.set(r, []);
+    grupos.get(r).push(c);
+  });
+  return [...grupos.values()]
+    .filter((g) => g.length > 1)
+    .map((g) => {
+      const contagem = {};
+      for (const c of g) {
+        const tel = normalizarTelefone(c.telefone);
+        const email = normalizarEmail(c.email);
+        if (tel) contagem['telefone:' + tel] = (contagem['telefone:' + tel] || 0) + 1;
+        if (email) contagem['email:' + email] = (contagem['email:' + email] || 0) + 1;
+      }
+      return { principal: g[0], duplicados: g.slice(1), contatos: g,
+        chaves: Object.keys(contagem).filter((k) => contagem[k] > 1) };
+    })
+    .sort((a, b) => Number(a.principal.id) - Number(b.principal.id));
+}
+
+// Ids de origem de um contato (existente ou vindo do CRM Motos), em
+// todas as formas conhecidas: 'motos:7', '7', dados.origem_id etc.
+function idsOrigemDe(bruto, normalizado, idEhDaOrigem) {
+  const b = bruto || {};
+  const d = (b.dados && typeof b.dados === 'object') ? b.dados : {};
+  const ids = new Set();
+  const junta = (v) => {
+    if (v == null || String(v).trim() === '') return;
+    const s = String(v).trim();
+    ids.add(s);
+    ids.add(s.replace(/^motos:/i, ''));
+    ids.add('motos:' + s.replace(/^motos:/i, ''));
+  };
+  junta(b.identificador_externo); junta(b.external_id); junta(b.origem_id);
+  // b.id só é id de origem no contato vindo do CRM; no contato já
+  // gravado, id é a chave do Inbox e não pode casar com id do Motos.
+  if (idEhDaOrigem) junta(b.id);
+  junta(d.origem_id); junta(d.motos_id); junta(d.id);
+  if (normalizado) junta(normalizado.identificador_externo);
+  return ids;
+}
+
+// Planeja o enriquecimento vindo do CRM Motos: casa por id de origem
+// ou nome normalizado (único; ambíguo não casa) e só preenche
+// telefone/e-mail VAZIOS — nunca sobrescreve dado existente, nem usa
+// telefone/e-mail que já pertence a outro contato (índice único).
+// Função pura: devolve as atualizações para a rota gravar.
+function planejarEnriquecimento(existentes, recebidos) {
+  const trabalho = (Array.isArray(existentes) ? existentes : [])
+    .filter((c) => c && c.id != null && !contatoMesclado(c))
+    .map((c) => Object.assign({}, c));
+  const donoTelefone = new Map(), donoEmail = new Map();
+  for (const c of trabalho) {
+    const tel = normalizarTelefone(c.telefone);
+    const email = normalizarEmail(c.email);
+    if (tel && !donoTelefone.has(tel)) donoTelefone.set(tel, c.id);
+    if (email && !donoEmail.has(email)) donoEmail.set(email, c.id);
+  }
+  const atualizacoes = [];
+  const atualizadosIds = new Set();
+  let semCasamento = 0;
+  const semCasamentoDetalhes = [];
+  for (const bruto of (Array.isArray(recebidos) ? recebidos : [])) {
+    const novo = normalizarContatoBruto(bruto, 'motos');
+    const ids = idsOrigemDe(bruto, novo, true);
+    let alvo = null;
+    const porId = trabalho.filter((c) => {
+      const dele = idsOrigemDe(c, null, false);
+      return [...ids].some((id) => dele.has(id));
+    });
+    if (porId.length === 1) alvo = porId[0];
+    else if (!porId.length && normalizarNome(novo.nome)) {
+      const porNome = trabalho.filter((c) =>
+        normalizarNome(c.nome) === normalizarNome(novo.nome));
+      if (porNome.length === 1) alvo = porNome[0];
+    }
+    if (!alvo) {
+      semCasamento++;
+      semCasamentoDetalhes.push({ nome: novo.nome || '',
+        identificador_externo: novo.identificador_externo || '' });
+      continue;
+    }
+    const mudanca = { id: alvo.id, nome: alvo.nome || '',
+      telefone: alvo.telefone || '', email: alvo.email || '', campos: [] };
+    if (!String(alvo.telefone || '').trim() && novo.telefone &&
+        (!donoTelefone.has(novo.telefone) ||
+          donoTelefone.get(novo.telefone) === alvo.id)) {
+      mudanca.telefone = novo.telefone;
+      mudanca.campos.push('telefone');
+    }
+    if (!String(alvo.email || '').trim() && novo.email &&
+        (!donoEmail.has(novo.email) || donoEmail.get(novo.email) === alvo.id)) {
+      mudanca.email = novo.email;
+      mudanca.campos.push('email');
+    }
+    if (!mudanca.campos.length) continue; // casou, mas nada a preencher
+    alvo.telefone = mudanca.telefone;
+    alvo.email = mudanca.email;
+    if (mudanca.telefone) donoTelefone.set(normalizarTelefone(mudanca.telefone), alvo.id);
+    if (mudanca.email) donoEmail.set(normalizarEmail(mudanca.email), alvo.id);
+    atualizacoes.push(mudanca);
+    atualizadosIds.add(alvo.id);
+  }
+  return { atualizacoes, atualizados: atualizadosIds.size,
+    sem_casamento: semCasamento, sem_casamento_detalhes: semCasamentoDetalhes };
 }
 
 // Estado de conexão derivado da tabela canais: só está conectado para
@@ -636,6 +826,134 @@ function criarInbox(deps) {
         return json(200, { contatos: rows, total: rows.length });
       }
 
+      // Deduplicar contatos: funde duplicados (telefone/e-mail
+      // normalizados) no mais antigo. Move conversas e etiquetas,
+      // preenche campos vazios do principal e marca o duplicado como
+      // mesclado em dados, sem apagar linha. Idempotente: mesclado
+      // sai dos grupos, então rodar de novo não funde nada. Nada envia.
+      if (caminho === '/api/inbox/deduplicar' && req.method === 'POST') {
+        const contatos = await sql(env,
+          'select * from inbox_contatos order by id', []);
+        const grupos = agruparDuplicados(contatos);
+        let mesclados = 0;
+        const detalhes = [];
+        for (const grupo of grupos) {
+          const principal = Object.assign({}, grupo.principal,
+            { dados: Object.assign({}, grupo.principal.dados || {}) });
+          for (const duplicado of grupo.duplicados) {
+            const conversasMovidas = await sql(env,
+              `update inbox_conversas set contato_id = $2, atualizado_em = now()
+               where contato_id = $1 returning id`,
+              [duplicado.id, principal.id]);
+            await sql(env,
+              `update inbox_mensagens set contato_id = $2, atualizado_em = now()
+               where contato_id = $1 returning id`,
+              [duplicado.id, principal.id]);
+            // Etiquetas do contato duplicado passam ao principal
+            // (as das conversas já acompanham as conversas movidas).
+            await sql(env,
+              `insert into inbox_contato_etiquetas (contato_id, etiqueta_id)
+               select $2, etiqueta_id from inbox_contato_etiquetas
+               where contato_id = $1 on conflict do nothing
+               returning etiqueta_id`,
+              [duplicado.id, principal.id]);
+            await sql(env,
+              `delete from inbox_contato_etiquetas
+               where contato_id = $1 returning etiqueta_id`,
+              [duplicado.id]);
+            const preenchidos = [];
+            if (!String(principal.nome || '').trim() && duplicado.nome) {
+              principal.nome = duplicado.nome; preenchidos.push('nome');
+            }
+            if (!String(principal.telefone || '').trim() &&
+                normalizarTelefone(duplicado.telefone)) {
+              principal.telefone = normalizarTelefone(duplicado.telefone);
+              preenchidos.push('telefone');
+            }
+            if (!String(principal.email || '').trim() &&
+                normalizarEmail(duplicado.email)) {
+              principal.email = normalizarEmail(duplicado.email);
+              preenchidos.push('email');
+            }
+            if (!principal.identificador_externo &&
+                duplicado.identificador_externo &&
+                principal.canal === duplicado.canal) {
+              principal.identificador_externo = duplicado.identificador_externo;
+              preenchidos.push('identificador_externo');
+            }
+            for (const [chave, valor] of Object.entries(duplicado.dados || {})) {
+              if (!(chave in principal.dados) &&
+                  !['estado', 'mesclado_para_id', 'mesclado_para',
+                    'mesclado_em'].includes(chave)) {
+                principal.dados[chave] = valor;
+              }
+            }
+            // Marca o duplicado ANTES de gravar o principal: limpar
+            // telefone/e-mail/identificador dele libera os índices
+            // únicos para o principal receber os valores fundidos.
+            // Os originais ficam guardados em dados (nada se perde).
+            await sql(env,
+              `update inbox_contatos set telefone = '', email = '',
+                 identificador_externo = null, dados = $2::jsonb,
+                 atualizado_em = now() where id = $1 returning *`,
+              [duplicado.id, JSON.stringify(Object.assign({},
+                duplicado.dados || {}, {
+                  estado: 'mesclado',
+                  mesclado_para_id: principal.id,
+                  mesclado_em: new Date().toISOString(),
+                  telefone_original: duplicado.telefone || '',
+                  email_original: duplicado.email || '',
+                  identificador_original: duplicado.identificador_externo || null,
+                }))]);
+            await sql(env,
+              `update inbox_contatos set nome = $2, telefone = $3,
+                 email = $4, identificador_externo = $5, dados = $6::jsonb,
+                 atualizado_em = now() where id = $1 returning *`,
+              [principal.id, principal.nome || '', principal.telefone || '',
+               principal.email || '', principal.identificador_externo || null,
+               JSON.stringify(principal.dados)]);
+            mesclados++;
+            detalhes.push({ principal_id: principal.id,
+              duplicado_id: duplicado.id, chaves: grupo.chaves,
+              conversas_movidas: conversasMovidas.length,
+              campos_preenchidos: preenchidos });
+          }
+        }
+        return json(200, { ok: true, grupos: grupos.length, mesclados,
+          detalhes, enviados: 0,
+          aviso: 'Duplicados fundidos no contato mais antigo e marcados ' +
+            'como mesclados (linha mantida). Nada foi apagado nem enviado.' });
+      }
+
+      // Enriquecer com contatos do CRM Motos: preenche telefone/e-mail
+      // vazios casando por id de origem ou nome normalizado. Nunca
+      // sobrescreve dado existente e não cria contato novo. Nada envia.
+      if (caminho === '/api/inbox/enriquecer' && req.method === 'POST') {
+        if (!Array.isArray(corpo.contatos)) {
+          throw erro(400, 'Envie contatos[] com os contatos do CRM Motos');
+        }
+        if (corpo.contatos.length > LIMITE_IMPORTACAO) {
+          throw erro(413, 'Enriquecimento com ' + corpo.contatos.length +
+            ' contatos passa do limite de ' + LIMITE_IMPORTACAO +
+            ' por vez (anti-massa). Divida em partes menores.');
+        }
+        const existentes = await sql(env,
+          'select * from inbox_contatos order by id', []);
+        const plano = planejarEnriquecimento(existentes, corpo.contatos);
+        for (const mudanca of plano.atualizacoes) {
+          await sql(env,
+            `update inbox_contatos set telefone = $2, email = $3,
+               atualizado_em = now() where id = $1 returning *`,
+            [mudanca.id, mudanca.telefone || '', mudanca.email || '']);
+        }
+        return json(200, { ok: true, atualizados: plano.atualizados,
+          sem_casamento: plano.sem_casamento,
+          sem_casamento_detalhes: plano.sem_casamento_detalhes,
+          atualizacoes: plano.atualizacoes, enviados: 0,
+          aviso: 'Só telefone/e-mail vazios foram preenchidos; nenhum ' +
+            'dado existente foi sobrescrito e nada foi enviado.' });
+      }
+
       // Detalhe da conversa com mensagens e etiquetas.
       const mConversa = caminho.match(/^\/api\/inbox\/conversa\/(\d+)$/);
       if (mConversa && req.method === 'GET') {
@@ -755,6 +1073,11 @@ function criarInbox(deps) {
           canal_estado: canalRow ? canalRow.estado : '',
           identicos_recentes: identicos[0] ? identicos[0].total : 0,
         });
+        const variavelAberta = texto.match(/\{\{\s*[\wÀ-ÿ]+\s*\}\}/);
+        if (variavelAberta) {
+          problemas.push('Variável ' + variavelAberta[0] + ' sem preencher: ' +
+            'complete produto/preço/link antes de gravar o rascunho.');
+        }
         if (problemas.length) {
           throw erro(422, 'Contenção barrou o rascunho: ' + problemas.join(' '));
         }
@@ -883,6 +1206,32 @@ function criarInbox(deps) {
           etiquetas: await etiquetasDaConversa(env, conversaId) });
       }
 
+      // Semeia os modelos padrão de WhatsApp (idempotente: nome+canal
+      // únicos, conflito não duplica nem sobrescreve edição do Renato).
+      // Aparecem no GET /api/inbox/modelos?canal=whatsapp. Nada envia.
+      if (caminho === '/api/inbox/modelos/padrao-whatsapp' && req.method === 'POST') {
+        let criados = 0;
+        for (const modelo of MODELOS_WHATSAPP_PADRAO) {
+          const problemas = validarRascunho(modelo.texto, {});
+          if (problemas.length) {
+            throw erro(422, 'Modelo padrão barrado pela contenção ("' +
+              modelo.nome + '"): ' + problemas.join(' '));
+          }
+          const rows = await sql(env,
+            `insert into inbox_modelos (nome, canal, texto, ativo)
+             values ($1,$2,$3,$4)
+             on conflict (nome, canal) do nothing returning *`,
+            [modelo.nome, modelo.canal, modelo.texto, true]);
+          if (rows.length) criados++;
+        }
+        return json(200, { ok: true, criados,
+          existentes: MODELOS_WHATSAPP_PADRAO.length - criados,
+          total: MODELOS_WHATSAPP_PADRAO.length,
+          modelos: MODELOS_WHATSAPP_PADRAO.map((m) => m.nome), enviados: 0,
+          aviso: 'Modelos padrão de WhatsApp semeados. Modelo não envia ' +
+            'nada: só preenche rascunho para aprovação.' });
+      }
+
       // CRUD simples de modelos.
       if (caminho === '/api/inbox/modelos' && req.method === 'GET') {
         const rows = await sql(env,
@@ -978,7 +1327,9 @@ function criarInbox(deps) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { criarInbox, parseCsv, parseVcard, normalizarTelefone,
-    normalizarEmail, normalizarContatoBruto, extrairWebhookWhatsApp,
-    validarRascunho, extrairPrecos, aplicarModelo, estadoCanalInbox,
+    normalizarEmail, normalizarNome, normalizarContatoBruto,
+    extrairWebhookWhatsApp, validarRascunho, extrairPrecos, aplicarModelo,
+    estadoCanalInbox, agruparDuplicados, planejarEnriquecimento,
+    contatoMesclado, MODELOS_WHATSAPP_PADRAO,
     LIMITE_IMPORTACAO, ESTADOS_CONVERSA, PROMESSAS_PROIBIDAS };
 }

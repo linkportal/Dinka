@@ -14,6 +14,8 @@ const orquestrador = require('./orquestrador.cjs');
 const sincronizar = require('./sincronizar.cjs');
 const catalogo = require('./catalogo.cjs');
 const { criarInbox } = require('./inbox.cjs');
+const { criarCalendario } = require('./calendario.cjs');
+const { criarErp } = require('./erp.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 
 const pagina = fs.readFileSync(
@@ -25,9 +27,15 @@ function montarManipulador() {
   const configurar = criarConfigurar({ loja: lojaSql(sqlNeon), workerNome: config.servico });
   const dinka02 = criarDinka02({ sqlNeon, orquestrador, sincronizar, catalogo });
   const inbox = criarInbox({ sql: sqlNeon });
+  const calendario = criarCalendario({ sql: sqlNeon });
+  const erp = criarErp({ sql: sqlNeon });
   return async function tratar(req, env) {
     const caminho = new URL(req.url).pathname;
     let r = await configurar.tratar(req, env);
+    if (r) return r;
+    r = await calendario.tratar(req, env);
+    if (r) return r;
+    r = await erp.tratar(req, env);
     if (r) return r;
     r = await dinka02.tratar(req, env);
     if (r) return r;

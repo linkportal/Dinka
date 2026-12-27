@@ -1,4 +1,4 @@
-# Dinka02 — prompt original (revisão 2, 27/12/2026)
+# Dinka02 — prompt original (revisão 4, 27/12/2026)
 
 Novo projeto Dinka02, sem mexer no Dinka01 (antes Nexo). Espaço Muse
 "Dinka02". Site completo de orquestração de lojas, marketplaces, CRM,
@@ -35,3 +35,11 @@ canal, contenção barrando no servidor), marketplaces com estado real
 dos adaptadores (ML/Nuvemshop/Bling/Wix leem e escrevem no Motos03,
 Shopee só leitura), 4 sites Wix com invista.top e olxshop, CRM/ERP
 com contagens reais do Motos sem dado pessoal. Versão 0.2.0.
+
+Revisão 4 (27/12/2026, "continue"): categorias órfãs corrigidas na
+origem (motos03-api 0.4.1), ERP com pedidos/compras/estoque reais do
+Motos03 e CRM funil dos 132 contatos, calendário semanal + fila por
+canal + métricas manuais de publicação, Inbox com deduplicação,
+enriquecimento do CRM, filtro por etiqueta e modelos WhatsApp.
+Progressiva segue sem preço até link novo gerado na conta Logzz
+logada e checkout conferido. Versão 0.4.0.

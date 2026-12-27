@@ -670,7 +670,8 @@ Object.assign(TELAS, {
         Transporte.chamar('/api/inbox/resumo'),
         Transporte.chamar('/api/inbox/conversas?limite=200' +
           (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +
-          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '')),
+          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '') +
+          (sessionStorage.getItem('inbox_etiqueta') ? '&etiqueta=' + encodeURIComponent(sessionStorage.getItem('inbox_etiqueta')) : '')),
         Transporte.chamar('/api/inbox/modelos'),
         Transporte.chamar('/api/inbox/etiquetas')]);
       conversas = conversas.conversas || conversas;
@@ -698,7 +699,10 @@ Object.assign(TELAS, {
       '<select id="inbox-canal"><option value="">Todos os canais</option>' +
       ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>
         '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +
-      '</select><button class="acao" id="inbox-buscar">Buscar</button></div>' +
+      '</select><input id="inbox-etiqueta" placeholder="Etiqueta" value="' + esc(sessionStorage.getItem('inbox_etiqueta') || '') + '">' +
+      '<button class="acao" id="inbox-buscar">Buscar</button></div>' +
+      '<div class="linha"><button class="secundario" id="inbox-deduplicar">Deduplicar contatos</button>' +
+      '<button class="secundario" id="inbox-modelos-wa">Modelos WhatsApp padrão</button></div>' +
       '<h3>Conversas</h3><div id="inbox-lista">' + tabela([
         ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],
         ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],
@@ -724,6 +728,7 @@ Object.assign(TELAS, {
     document.getElementById('inbox-buscar').onclick = () => {
       sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());
       sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);
+      sessionStorage.setItem('inbox_etiqueta', document.getElementById('inbox-etiqueta').value.trim());
       TELAS.inbox();
     };
     tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {
@@ -759,6 +764,14 @@ Object.assign(TELAS, {
         });
       } catch (e) { Mensagem.erro(e.message); }
     });
+    document.getElementById('inbox-deduplicar').onclick = async () => {
+      try { const r = await Transporte.chamar('/api/inbox/deduplicar', { method: 'POST', body: '{}' });
+        Mensagem.ok('Deduplicação: ' + (r.mesclados || 0) + ' contatos mesclados em ' + (r.grupos || 0) + ' grupos. Nada apagado.'); TELAS.inbox();
+      } catch (e) { Mensagem.erro(e.message); } };
+    document.getElementById('inbox-modelos-wa').onclick = async () => {
+      try { const r = await Transporte.chamar('/api/inbox/modelos/padrao-whatsapp', { method: 'POST', body: '{}' });
+        Mensagem.ok('Modelos WhatsApp: ' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam.'); TELAS.inbox();
+      } catch (e) { Mensagem.erro(e.message); } };
     document.getElementById('importar-arquivo').onchange = async (ev) => {
       const arq = ev.target.files[0]; if (!arq) return;
       document.querySelector('#f-importar textarea').value = await arq.text();
@@ -782,8 +795,137 @@ Object.assign(TELAS, {
   },
 });
 
+Object.assign(TELAS, {
+  async calendario() {
+    let cal, fila;
+    try {
+      [cal, fila] = await Promise.all([
+        Transporte.chamar('/api/publicacoes/calendario?dias=7'),
+        Transporte.chamar('/api/publicacoes/fila')]);
+    } catch (e) {
+      tela().innerHTML = cabecalho('Calendário de publicações', 'Semana, fila por canal e métricas manuais.') +
+        '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
+      return;
+    }
+    tela().innerHTML = cabecalho('Calendário de publicações',
+      'Grade semanal e fila por canal. Métrica é registro manual do que você viu no canal — nada posta sozinho.') +
+      (cal.grade || []).map((d) => '<h3>' + esc(d.dia || d.data) + '</h3>' +
+        ((d.publicacoes || []).length ? tabela([
+          ['Título', (x) => '<strong>' + esc(x.titulo) + '</strong>'],
+          ['Estado', (x) => seloEstado(x.estado)],
+          ['Canais', (x) => esc((x.canais || []).map((c) => c.canal_nome || c.nome).join(', '))],
+          ['Agendada', (x) => esc(x.agendada_para || '—')]], d.publicacoes)
+          : '<p class="explica">Nada neste dia.</p>')).join('') +
+      '<h3>Fila por canal</h3>' + (fila.por_canal || []).map((g) =>
+        '<h4>' + esc(g.canal_nome) + ' (' + (g.total || 0) + ')</h4>' + tabela([
+          ['Publicação', (x) => esc(x.titulo || x.publicacao_titulo || x.publicacao_id)],
+          ['Estado', (x) => seloEstado(x.estado)],
+          ['Agendada', (x) => esc(x.agendada_para || '—')]], g.itens || [])).join('') +
+      '<h3>Registrar métrica manual</h3><form class="grade" id="f-metrica">' +
+      '<label>ID da publicação<input name="publicacao_id" type="number" required></label>' +
+      '<label>Visualizações<input name="visualizacoes" type="number" min="0"></label>' +
+      '<label>Cliques<input name="cliques" type="number" min="0"></label>' +
+      '<label>Respostas<input name="respostas" type="number" min="0"></label>' +
+      '<label>Pedidos<input name="pedidos" type="number" min="0"></label>' +
+      '<label>Receita R$<input name="receita" type="number" step="0.01" min="0"></label>' +
+      '<label class="largo">Observação<input name="observacao"></label>' +
+      '<div><button class="acao">Registrar métrica</button></div></form><div id="metricas-lista"></div>';
+    ligarFormulario('f-metrica', async (d) => {
+      const id = d.publicacao_id; delete d.publicacao_id;
+      await Transporte.chamar('/api/publicacoes/' + id + '/metricas',
+        { method: 'POST', body: JSON.stringify(d) });
+      const r = await Transporte.chamar('/api/publicacoes/' + id + '/metricas');
+      const t = r.totais || {};
+      document.getElementById('metricas-lista').innerHTML =
+        '<p class="explica">Totais da publicação ' + esc(id) + ': ' + (t.visualizacoes || 0) +
+        ' visualizações, ' + (t.cliques || 0) + ' cliques, ' + (t.pedidos || 0) + ' pedidos, ' +
+        moeda(t.receita) + (t.conversao_percentual != null
+          ? ', conversão ' + Number(t.conversao_percentual).toFixed(2).replace('.', ',') + '%' : '') + '.</p>';
+      Mensagem.ok('Métrica registrada.');
+    });
+  },
+  async erp() {
+    let resumo, pedidos, compras, estoque, contas;
+    try {
+      [resumo, pedidos, compras, estoque, contas] = await Promise.all([
+        Transporte.chamar('/api/dinka02/erp/resumo'),
+        Transporte.chamar('/api/dinka02/erp/pedidos?limite=200'),
+        Transporte.chamar('/api/dinka02/erp/compras?limite=200'),
+        Transporte.chamar('/api/dinka02/erp/estoque?limite=200'),
+        ObjetoErp.contas()]);
+      pedidos = pedidos.pedidos || pedidos; compras = compras.compras || compras;
+      estoque = estoque.produtos || estoque.itens || estoque;
+    } catch (e) {
+      tela().innerHTML = cabecalho('ERP', 'Pedidos, compras, estoque e contas.') +
+        '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
+      return;
+    }
+    tela().innerHTML = cabecalho('ERP — pedidos, compras e estoque reais',
+      'Pedidos e compras sincronizados do Motos03; estoque lido dos produtos. Detalhe do pedido pelo ID na API.') +
+      '<div class="cartoes">' +
+      [['Pedidos', (resumo.totais || {}).pedidos ?? pedidos.length],
+       ['Compras', (resumo.totais || {}).compras ?? compras.length],
+       ['Estoque baixo', (resumo.estoque || {}).estoque_baixo ?? 0],
+       ['Contas abertas', contas.filter((c) => c.estado === 'aberta').length]]
+        .map(([rot, num]) => '<div class="cartao"><div class="num">' + num + '</div><div class="rot">' + rot + '</div></div>').join('') + '</div>' +
+      '<h3>Pedidos (Motos03)</h3>' + tabela([
+        ['ID origem', (x) => esc(x.origem_id || x.id)],
+        ['Cliente', (x) => esc((x.dados && (x.dados.cliente_nome || x.dados.recipient)) || '—')],
+        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],
+        ['Data', (x) => esc(String(x.criado_em || '').slice(0, 10))]], pedidos) +
+      '<h3>Compras</h3>' + tabela([
+        ['ID origem', (x) => esc(x.origem_id || x.id)],
+        ['Fornecedor', (x) => esc(x.fornecedor || '—')],
+        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],
+        ['Prevista', (x) => esc(String(x.prevista_em || '').slice(0, 10) || '—')]], compras) +
+      '<h3>Estoque</h3>' + tabela([
+        ['Produto', (x) => '<strong>' + esc(x.nome) + '</strong>'],
+        ['Categoria', (x) => esc(x.categoria)],
+        ['Estoque', (x) => x.estoque ?? (x.dados && x.dados.stock) ?? '—'],
+        ['Alerta', (x) => x.alerta ? seloEstado('limitado') + ' ' + esc(x.alerta.replace(/_/g,' ')) : '']], estoque) +
+      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],
+        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],
+        ['Estado', (c) => seloEstado(c.estado)]], contas) +
+      '<h3>Lançar conta</h3><form class="grade" id="f-conta">' +
+      '<label>Tipo<select name="tipo"><option>receber</option><option>pagar</option></select></label>' +
+      '<label>Descrição<input name="descricao" required></label>' +
+      '<label>Valor<input name="valor" type="number" step="0.01" required></label>' +
+      '<label>Vencimento<input name="vencimento" type="date"></label>' +
+      '<div><button class="acao">Salvar conta</button></div></form>';
+    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });
+  },
+  async crm() {
+    let funil, clientes;
+    try {
+      [funil, clientes] = await Promise.all([
+        Transporte.chamar('/api/dinka02/crm/funil'), ObjetoCrm.clientes()]);
+    } catch (e) {
+      tela().innerHTML = cabecalho('CRM', 'Funil a partir dos contatos do Inbox.') +
+        '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
+      return;
+    }
+    const etapas = Object.entries(funil.contagens || {}).map(([etapa, total]) => ({ etapa, total }));
+    tela().innerHTML = cabecalho('CRM — funil dos contatos',
+      'Funil calculado dos contatos/conversas do Inbox e dos pedidos ligados. Cadastrar cliente manual continua abaixo.') +
+      '<div class="cartoes">' + etapas.map((e) =>
+        '<div class="cartao"><div class="num">' + (e.total ?? e.quantidade ?? 0) +
+        '</div><div class="rot">' + esc(e.etapa || e.nome) + '</div></div>').join('') + '</div>' +
+      '<h3>Clientes cadastrados</h3>' + tabela([
+        ['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],
+        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],
+        ['Etapa', (c) => seloEstado(c.etapa)]], clientes) +
+      '<h3>Cadastrar cliente/lead</h3><form class="grade" id="f-cliente">' +
+      '<label>Nome<input name="nome" required></label><label>Contato (WhatsApp/e-mail)<input name="contato"></label>' +
+      '<label>Origem<input name="origem"></label>' +
+      '<label>Etapa<select name="etapa"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +
+      '<div><button class="acao">Salvar</button></div></form>';
+    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });
+  },
+});
+
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],
+  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');
 menu.innerHTML = MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');

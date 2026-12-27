@@ -116,7 +116,14 @@ function mapearProdutoMotos(item, categoriasPorId) {
   const temDesconto = desconto != null && desconto > 0 &&
     preco != null && desconto < preco;
   const cat = categoriasPorId && categoriasPorId[String(item.category_id)];
-  const categoria = (cat && (cat.nome || cat)) || item.brand || '';
+  // Item sem categoria na origem (category_id nulo/órfão): categoria
+  // real do departamento, nunca o brand cru ("moto"). A correção na
+  // origem é a ação corrigir_categorias_orfas da motos03-api; aqui é
+  // a rede de segurança da sincronização, com a marca em dados.
+  const categoriaCorrigida = !cat;
+  const categoria = (cat && (cat.nome || cat)) ||
+    (String(item.store_code || '') === 'imoveis'
+      ? 'Casas' : 'Eletrônicos e Acessórios');
   return {
     nome: texto(item.name),
     categoria: texto(categoria),
@@ -134,6 +141,7 @@ function mapearProdutoMotos(item, categoriasPorId) {
       store_code: item.store_code || null,
       departamento: texto((cat && cat.departamento) || item.store_code || ''),
       category_id: item.category_id || null,
+      categoria_corrigida: categoriaCorrigida || undefined,
       stock: numero(item.stock),
       status_origem: item.status || null,
       reference: item.reference || null,

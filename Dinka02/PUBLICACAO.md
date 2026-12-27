@@ -50,3 +50,23 @@
 - Adaptadores de canal migrados p/ motos03-api v0.4.0/Neon (ML, Nuvemshop, Bling OAuth, Wix, Shopee leitura): recadastro de credencial criptografada e teste de conexão na tela Marketplaces. Sem credencial válida: estado real sem_credencial com a falta exata por canal (channel_sites: 13 registros, 0 credenciais).
 - Produtos+categorias de todas as lojas sincronizados: 99 produtos (Motos03 85/82 ativos, Kaiross01 12, Logzz 2, InvistaTop01 0) e 54 categorias (45+7+2+0). Tela Produtos com filtro por loja/categoria.
 - Inbox concentrador: contatos/conversas/modelos/etiquetas, importação CSV/vCard, rascunho com aprovação (aprovada_sem_enviar), webhook WhatsApp oficial pronto. 132 contatos do CRM Motos importados (96 sem telefone/e-mail), 132 conversas. WhatsApp oficial falta número/Meta/token.
+
+## v0.4.0 (27/12/2026)
+- Categorias órfãs corrigidas na origem: motos03-api 0.4.1 ação
+  `corrigir_categorias_orfas` — 21 itens (19 Eletrônicos e
+  Acessórios nova categoria id 182, 2 Casas/imoveis), órfãos 0,
+  46 categorias Motos. Catálogo Dinka ressincronizado: 99 produtos,
+  55 categorias.
+- Progressiva: checkout antigo segue 404 (reconferido 27/12);
+  gerar link novo exige conta Logzz logada no navegador — sem preço
+  até checkout ao vivo conferido.
+- ERP real: 23 pedidos e 10 compras do Motos03 sincronizados
+  (lista/detalhe/estoque/compras/resumo), CRM funil dos 132
+  contatos do Inbox. Rotas /api/dinka02/erp/* e /crm/funil.
+- Publicações: calendário semanal, fila por canal e métricas
+  manuais por publicação (tela Calendário e Métricas).
+- Inbox: deduplicar, enriquecer do CRM (só preenche vazio; 1
+  telefone duplicado real bloqueou enriquecimento do segundo
+  contato), filtro por etiqueta, 6 modelos WhatsApp padrão semeados.
+- Testes 66/66 (14+10+16+8+12+6). Worker publicado preservando
+  secrets + binding API_MOTOS03; rotas novas 401 sem token Admin.

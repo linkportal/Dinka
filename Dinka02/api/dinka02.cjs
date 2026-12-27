@@ -9,10 +9,10 @@
 
 const CONFIG = {
   servico: 'dinka02-api',
-  versao: '0.3.0',
+  versao: '0.4.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
-    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias'],
+    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas'],
   publicas: ['lojas', 'canais', 'produtos', 'categorias'],
 };
 
