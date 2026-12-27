@@ -253,3 +253,10 @@ Fila Casa Prática da semana registrada aguardando aprovação
   COMO-RESTAURAR.md, MANIFESTO com SHA-256).
 - Testes: `test/teste-backup.cjs` (26) + framework
   `test/teste-backup.cjs`.
+
+## 1.0.0 — Gestão das Lojas (absorção Admin Motos03, 27/12/2026)
+
+- Tela **Gestão das Lojas**: produtos/categorias/variações/SKU/imagens/preços/estoque/descrições + todas as tabelas (pedidos, clientes, compras, financeiro, canais), escrevendo na origem Neon motos via binding API_MOTOS03.
+- Espelho completo `espelho_motos`: 52 tabelas, 995 registros sincronizados em 5 partes; credencial nunca entra no espelho.
+- CRUD testado ao vivo criar/editar/excluir produto, categoria e contato sem lixo.
+- Admin do Motos03 desativado com redirect /admin* → Dinka02 (reversível, ADMIN_ATIVO); vitrine e-motos.net.br continua vendendo.

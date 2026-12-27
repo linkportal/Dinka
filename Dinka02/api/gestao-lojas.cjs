@@ -278,11 +278,35 @@ function criarGestaoLojas(deps) {
         if (!['insert', 'update', 'delete'].includes(corpo.acao))
           throw erro(400, 'Ação inválida: use insert, update ou delete.');
         const dadosLimpos = limparSensivel(corpo.dados || {});
-        const r = await chamarMotos(env, 'POST', '/api/dados/' + tabela,
-          { acao: corpo.acao, dados: dadosLimpos, match: corpo.match });
+        // 9 tabelas fora da API genérica da motos03: escrevem pelo
+        // import do admin-backup (upsert por id). Excluir nelas não
+        // tem rota na origem — erro claro, nada fingido.
+        const SEM_DADOS = ['blog_posts', 'videos', 'coupons', 'promotions',
+          'cart_recovery', 'fulfillment_processed', 'import_orders',
+          'import_order_items', 'channel_site_code_versions'];
+        let r;
+        if (SEM_DADOS.includes(tabela)) {
+          if (corpo.acao === 'delete')
+            throw erro(422, 'A tabela ' + tabela + ' não tem rota de ' +
+              'exclusão na origem; edite o registro ou desative-o.');
+          const linha = Object.assign({}, dadosLimpos,
+            corpo.match && corpo.match.id ? { id: corpo.match.id } : {});
+          r = await chamarMotos(env, 'POST', '/api/invoke/admin-backup',
+            { action: 'import', payload: { tables: { [tabela]: [linha] } } });
+        } else {
+          r = await chamarMotos(env, 'POST', '/api/dados/' + tabela,
+            { acao: corpo.acao, dados: dadosLimpos, match: corpo.match });
+        }
         await garantirEspelho(env);
-        await gravarEspelhoTabela(env, tabela,
-          await chamarMotos(env, 'GET', '/api/dados/' + tabela));
+        if (SEM_DADOS.includes(tabela)) {
+          const exp = await chamarMotos(env, 'POST',
+            '/api/invoke/admin-backup', { action: 'export' });
+          await gravarEspelhoTabela(env, tabela,
+            (exp.payload && exp.payload.tables[tabela]) || []);
+        } else {
+          await gravarEspelhoTabela(env, tabela,
+            await chamarMotos(env, 'GET', '/api/dados/' + tabela));
+        }
         return json(200, { ok: true, tabela, resultado: limparSensivel(r) });
       }
       return json(404, { erro: 'Rota de gestão não encontrada: ' + caminho });
