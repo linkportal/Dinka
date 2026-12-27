@@ -36,8 +36,10 @@ const worker =
   embutir('backup.cjs', '__backup', '{ criarBackup }') +
   embutir('conta.cjs', '__conta', '{ criarConta }') +
   embutir('marketplaces.cjs', '__marketplaces', '{ criarMarketplaces }') +
+  embutir('anuncios-marketplace.cjs', '__anunciosMkt', '{ criarAnunciosMarketplace }') +
   embutir('relatorio.cjs', '__relatorio', '{ criarRelatorio }') +
   embutir('gestao-lojas.cjs', '__gestaoLojas', '{ criarGestaoLojas }') +
+  embutir('gestao-outras-lojas.cjs', '__gestaoOutras', '{ criarGestaoOutrasLojas }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
@@ -52,8 +54,10 @@ const worker =
   'const __backupApi = __backup.criarBackup({ sql: __neon.sqlNeon, servico: __config.servico, versao: __config.versao, caminhoBase: "/api/dinka02/backup", exigirAdmin: (req, env) => { if (!env.ADMIN_TOKEN) throw Object.assign(new Error("ADMIN_TOKEN não configurado no servidor; backup desligado"), { status: 503 }); const cab = req.headers.get("x-admin-token") || (req.headers.get("authorization") || "").replace(/^Bearer\\s+/i, ""); if (!cab || cab !== env.ADMIN_TOKEN) throw Object.assign(new Error("Backup exige Admin: em desenvolvimento a tela abre sozinha com acesso direto; em produção, cole o token do Admin (letra A)."), { status: 401 }); }, auditar: async (env, acao, detalhe) => { await __neon.sqlNeon(env, "insert into auditoria (acao, detalhe) values ($1,$2)", [acao, detalhe || ""]); }, codigo: { repo: "linkportal/Dinka", branch: "main" } });\n' +
   'const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon, acesso: __acesso });\n' +
   'const __mktApi = __marketplaces.criarMarketplaces({ sql: __neon.sqlNeon });\n' +
+  'const __anunciosMktApi = __anunciosMkt.criarAnunciosMarketplace({ sql: __neon.sqlNeon, estadoCanais: (env) => __mktApi.estado(env) });\n' +
   'const __relApi = __relatorio.criarRelatorio({ sql: __neon.sqlNeon });\n' +
   'const __gestaoLojasApi = __gestaoLojas.criarGestaoLojas({ sql: __neon.sqlNeon });\n' +
+  'const __gestaoOutrasApi = __gestaoOutras.criarGestaoOutrasLojas({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(reqOriginal, env) {\n' +
   '  const req = await __acesso.traduzirDesenvolvimento(reqOriginal, env, ["/api/configurar", "/api/modo", "/api/acesso-direto", "/api/dados", "/api/objeto", "/api/dinka02/redefinir-senha", "/api/dinka02/usuarios", "/api/dinka02/trocar-senha"]);\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
@@ -65,8 +69,10 @@ const worker =
   '  r = await __gestaoApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __contaApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __mktApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __anunciosMktApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __relApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __gestaoLojasApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __gestaoOutrasApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +

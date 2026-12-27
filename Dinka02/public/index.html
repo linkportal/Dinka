@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v1.0.0</span>
+  <span class="selo" id="selo-versao">v1.1.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -325,8 +325,8 @@ const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g,
 const moeda = (v) => v == null || v === '' ? '—' :
   'R$ ' + Number(v).toFixed(2).replace('.', ',');
 function seloEstado(estado) {
-  const classe = ['ativa','vinculado','publicada','aprovada','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'
-    : ['aguardando_aprovacao','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'
+  const classe = ['ativa','vinculado','publicada','aprovada','aprovado','enviado','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'
+    : ['aguardando_aprovacao','pronto_sem_credencial','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'
     : ['bloqueado','erro','cancelada','limitado'].includes(estado) ? 'e-erro' : 'e-neutro';
   return '<span class="estado ' + classe + '">' + esc(String(estado || '').replace(/_/g, ' ')) + '</span>';
 }
@@ -374,6 +374,22 @@ const ObjetoBackup = {
   exportar: () => Transporte.chamar('/api/dinka02/backup/export'),
   restaurar: (payload) => Transporte.chamar('/api/dinka02/backup/import',
     { method: 'POST', body: JSON.stringify({ payload }) }),
+};
+// Anúncios de produto nos marketplaces: preparar por canal a partir
+// do catálogo, validar, fila com aprovação, enviar só aprovado e
+// com credencial conectada. Sem credencial fica pronto e a tela
+// mostra a falta exata. Shopee somente leitura: nunca publica.
+const ObjetoAnuncios = {
+  listar: () => Transporte.chamar('/api/dinka02/anuncios'),
+  preparar: (dados) => Transporte.chamar('/api/dinka02/anuncios/preparar',
+    { method: 'POST', body: JSON.stringify(dados) }),
+  editar: (id, dados) => Transporte.chamar('/api/dinka02/anuncios/' + id,
+    { method: 'PUT', body: JSON.stringify(dados) }),
+  acao: (id, acao, corpo) => Transporte.chamar(
+    '/api/dinka02/anuncios/' + id + '/' + acao,
+    { method: 'POST', body: JSON.stringify(corpo || {}) }),
+  excluir: (id) => Transporte.chamar('/api/dinka02/anuncios/' + id,
+    { method: 'DELETE' }),
 };
 function baixar(nome, texto, tipo) {
   const a = document.createElement('a');
@@ -466,7 +482,9 @@ const TELAS = {
           '<button class="secundario" data-testar-canal="' + c.canal + '|' +
             (c.channel_site_id || '') + '">Testar conexão</button>']],
         registros) +
-      '<div id="assistente-credencial"></div>';
+      '<div id="assistente-credencial"></div>' +
+      '<div id="anuncios-marketplace"></div>';
+    desenharAnuncios();
     tela().querySelectorAll('[data-testar-canal]').forEach((b) =>
       b.onclick = async () => {
         const [canal, id] = b.dataset.testarCanal.split('|');
@@ -545,6 +563,195 @@ const TELAS = {
           ((r.falta || []).length ? ' Falta: ' + r.falta.join(' ') : ''));
         TELAS.marketplaces();
       });
+    }
+    // ---- Publicar produto nos marketplaces (fila com aprovação) ----
+    async function desenharAnuncios() {
+      const caixa = document.getElementById('anuncios-marketplace');
+      if (!caixa) return;
+      let fila;
+      try { fila = await ObjetoAnuncios.listar(); }
+      catch (e) {
+        caixa.innerHTML = '<h3>Publicar produto nos marketplaces</h3>' +
+          '<div class="trava">Não consegui ler a fila de anúncios: ' +
+          esc(e.message) + '</div>';
+        return;
+      }
+      const listaErros = (a) => {
+        const v = a.validacao || {};
+        const erros = (v.erros || []).map((e) =>
+          '<div>✗ ' + esc(e.mensagem) + '</div>').join('');
+        const avisos = (v.avisos || []).map((x) =>
+          '<div><small>⚠ ' + esc(x) + '</small></div>').join('');
+        return (erros || '<div>✓ validação do canal OK</div>') + avisos +
+          (a.ultimo_erro ? '<div>✗ último envio: ' +
+            esc(a.ultimo_erro) + '</div>' : '');
+      };
+      const botoes = (a) => {
+        const b = [];
+        if (a.estado !== 'enviado')
+          b.push('<button class="secundario" data-an-editar="' + a.id +
+            '">Editar</button>');
+        if (a.estado === 'rascunho')
+          b.push('<button class="acao" data-an-acao="enviar-aprovacao|' +
+            a.id + '">Enviar para aprovação</button>');
+        if (a.estado === 'aguardando_aprovacao') {
+          b.push('<button class="acao" data-an-acao="aprovar|' + a.id +
+            '">Aprovar</button>');
+          b.push('<button class="secundario" data-an-acao="devolver|' +
+            a.id + '">Devolver</button>');
+        }
+        if (['aprovado', 'pronto_sem_credencial'].includes(a.estado) ||
+            (a.estado === 'erro' && a.aprovado_em))
+          b.push('<button class="acao" data-an-acao="enviar|' + a.id +
+            '">Enviar ao canal</button>');
+        if (a.estado !== 'enviado') {
+          b.push('<button class="secundario" data-an-acao="revalidar|' +
+            a.id + '">Revalidar</button>');
+          b.push('<button class="secundario" data-an-excluir="' + a.id +
+            '">Excluir</button>');
+        }
+        if (a.url_externa)
+          b.push('<a href="' + esc(a.url_externa) +
+            '" target="_blank" rel="noopener">ver anúncio</a>');
+        return b.join(' ');
+      };
+      caixa.innerHTML =
+        '<h3>Publicar produto nos marketplaces</h3>' +
+        '<p class="explica">Escolha um produto do catálogo e os canais: ' +
+        'o sistema prepara um anúncio por canal em rascunho, valida ' +
+        '(título, preço igual ao de origem, estoque, imagens, ' +
+        'categoria) e coloca na fila. <strong>Nada é enviado sem a ' +
+        'sua aprovação</strong> e, sem credencial conectada, o anúncio ' +
+        'fica pronto mostrando exatamente o que falta. Shopee é ' +
+        'somente leitura: nunca publica.</p>' +
+        '<form class="grade" id="f-anuncio-preparar">' +
+        '<label class="largo">Produto do catálogo<select name="produto_id" required>' +
+        (fila.produtos || []).map((p) => '<option value="' + p.id + '">' +
+          esc(p.nome) + ' — ' + esc(p.fonte || '') + ' — ' +
+          (p.preco == null ? 'sem preço verificado' : moeda(p.preco)) +
+          ' — estoque ' + (p.estoque == null ? 'desconhecido' : p.estoque) +
+          ' — ' + p.imagens + ' imagem(ns)</option>').join('') +
+        '</select></label>' +
+        '<div class="largo"><strong>Canais:</strong> ' +
+        (fila.canais || []).map((c) =>
+          '<label style="display:inline-block;margin-right:14px">' +
+          '<input type="checkbox" name="canal_' + c.canal + '" value="1"' +
+          (c.somente_leitura ? '' : ' checked') + '> ' + esc(c.nome) +
+          ' <small>(' + esc(String(c.estado_real).replace(/_/g, ' ')) +
+          ')</small></label>').join('') + '</div>' +
+        '<label>Estoque real (se o catálogo não trouxer)' +
+        '<input name="estoque" type="number" min="0" step="1"></label>' +
+        '<label>Categoria do canal (Mercado Livre: category_id MLBxxxx)' +
+        '<input name="categoria_canal"></label>' +
+        '<label class="largo">Imagens do produto (uma URL https por linha, se o catálogo não trouxer)' +
+        '<textarea name="imagens"></textarea></label>' +
+        '<label class="largo">Descrição (opcional)' +
+        '<textarea name="descricao"></textarea></label>' +
+        '<div><button class="acao">Preparar anúncios (rascunho)</button></div></form>' +
+        '<h4>Fila de anúncios (' + (fila.resumo ? fila.resumo.total : 0) +
+        ')</h4>' +
+        tabela([['Produto / canal', (a) => '<strong>' +
+            esc(a.produto_nome_atual || (a.dados || {}).produto_nome || '') +
+            '</strong><br>' + esc(a.canal_nome || a.canal) +
+            (a.somente_leitura ? '<br><small>somente leitura</small>' : '')],
+          ['Anúncio', (a) => esc(a.titulo) + '<br>' + moeda(a.preco) +
+            ' (origem ' + moeda(a.preco_origem) + ') · estoque ' +
+            (a.estoque == null ? '?' : a.estoque) + ' · ' +
+            (a.imagens || []).length + ' imagem(ns)' +
+            (a.categoria_canal ? '<br><small>categoria do canal: ' +
+              esc(a.categoria_canal) + '</small>' : '')],
+          ['Estado', (a) => seloEstado(a.estado) +
+            (a.aprovado_em ? '<br><small>aprovado por ' +
+              esc(a.aprovado_por || 'Renato') + '</small>' : '') +
+            (a.anuncio_externo_id ? '<br><small>id no canal: ' +
+              esc(a.anuncio_externo_id) + '</small>' : '')],
+          ['Validação do canal', listaErros],
+          ['O que falta de credencial', (a) => esc(
+            (a.falta_credencial || []).join(' ') || '— nada: conectado')],
+          ['Ações', botoes]], fila.anuncios || []) +
+        '<div id="anuncio-editar"></div>';
+      ligarFormulario('f-anuncio-preparar', async (d) => {
+        const canais = (fila.canais || []).map((c) => c.canal)
+          .filter((c) => d['canal_' + c]);
+        if (!canais.length)
+          throw new Error('Escolha pelo menos um canal.');
+        const ajustes = {};
+        if (d.estoque !== '') ajustes.estoque = Number(d.estoque);
+        if (d.categoria_canal) ajustes.categoria_canal = d.categoria_canal;
+        if (d.imagens.trim()) ajustes.imagens = d.imagens;
+        if (d.descricao.trim()) ajustes.descricao = d.descricao;
+        const r = await ObjetoAnuncios.preparar(
+          { produto_id: Number(d.produto_id), canais, ajustes });
+        Mensagem.ok(r.mensagem);
+        desenharAnuncios();
+      });
+      caixa.querySelectorAll('[data-an-acao]').forEach((b) =>
+        b.onclick = async () => {
+          const [acao, id] = b.dataset.anAcao.split('|');
+          try {
+            const r = await ObjetoAnuncios.acao(Number(id), acao,
+              acao === 'aprovar' ? { aprovado_por: 'Renato' } : {});
+            if (r.ok === false)
+              Mensagem.erro(r.mensagem || r.erro ||
+                'Não foi: veja a fila.');
+            else Mensagem.ok(r.mensagem || 'Feito.');
+          } catch (e) { Mensagem.erro(e.message); }
+          desenharAnuncios();
+        });
+      caixa.querySelectorAll('[data-an-excluir]').forEach((b) =>
+        b.onclick = async () => {
+          if (!confirm('Excluir este anúncio da fila?')) return;
+          try {
+            const r = await ObjetoAnuncios.excluir(
+              Number(b.dataset.anExcluir));
+            Mensagem.ok(r.mensagem);
+          } catch (e) { Mensagem.erro(e.message); }
+          desenharAnuncios();
+        });
+      caixa.querySelectorAll('[data-an-editar]').forEach((b) =>
+        b.onclick = () => {
+          const a = (fila.anuncios || []).find((x) =>
+            String(x.id) === b.dataset.anEditar);
+          if (!a) return;
+          const alvo = document.getElementById('anuncio-editar');
+          alvo.innerHTML = '<div class="pacote"><h4>Editar anúncio #' +
+            a.id + ' — ' + esc(a.canal_nome || a.canal) + '</h4>' +
+            '<p class="explica">Salvar volta o anúncio para rascunho ' +
+            '(aprovação anterior é invalidada). O preço precisa ser ' +
+            'igual ao de origem: ' + moeda(a.preco_origem) + '.</p>' +
+            '<form class="grade" id="f-anuncio-editar">' +
+            '<label class="largo">Título<input name="titulo" value="' +
+            esc(a.titulo) + '"></label>' +
+            '<label>Preço<input name="preco" type="number" step="0.01" value="' +
+            (a.preco == null ? '' : a.preco) + '"></label>' +
+            '<label>Estoque<input name="estoque" type="number" step="1" min="0" value="' +
+            (a.estoque == null ? '' : a.estoque) + '"></label>' +
+            '<label>Categoria de origem<input name="categoria" value="' +
+            esc(a.categoria) + '"></label>' +
+            '<label>Categoria do canal<input name="categoria_canal" value="' +
+            esc(a.categoria_canal) + '"></label>' +
+            '<label>SKU/código<input name="sku" value="' +
+            esc(a.sku) + '"></label>' +
+            '<label class="largo">Imagens (uma URL https por linha)' +
+            '<textarea name="imagens">' +
+            esc((a.imagens || []).join('\n')) + '</textarea></label>' +
+            '<label class="largo">Descrição<textarea name="descricao">' +
+            esc(a.descricao) + '</textarea></label>' +
+            '<div><button class="acao">Salvar ajustes</button></div>' +
+            '</form></div>';
+          alvo.scrollIntoView({ behavior: 'smooth' });
+          ligarFormulario('f-anuncio-editar', async (d) => {
+            const r = await ObjetoAnuncios.editar(a.id, {
+              titulo: d.titulo, descricao: d.descricao,
+              preco: d.preco === '' ? null : Number(d.preco),
+              estoque: d.estoque === '' ? null : Number(d.estoque),
+              categoria: d.categoria,
+              categoria_canal: d.categoria_canal, sku: d.sku,
+              imagens: d.imagens });
+            Mensagem.ok(r.mensagem);
+            desenharAnuncios();
+          });
+        });
     }
   },
   async produtos() {
@@ -1940,6 +2147,8 @@ function imagemProduto(p) {
 }
 Object.assign(TELAS, {
   async gestao() {
+    const lojaSel = sessionStorage.getItem('gl_loja') || 'motos03';
+    if (lojaSel !== 'motos03') return renderGestaoOutraLoja(lojaSel);
     const resumo = await ObjetoGestaoLojas.resumo();
     const [produtosR, categoriasR] = await Promise.all([
       ObjetoGestaoLojas.tabela('product_items'),
@@ -1955,6 +2164,7 @@ Object.assign(TELAS, {
       'variações, SKU, imagens, preços, estoque, pedidos, clientes, ' +
       'compras, financeiro e canais. Salvar aqui escreve na origem ' +
       '(banco da loja); a vitrine e-motos.net.br continua vendendo.') +
+      seletorLojaGestao('motos03') +
       '<p>Espelho no Dinka02: <strong>' + resumo.total_tabelas + '/' +
       resumo.tabelas_esperadas + ' tabelas, ' + resumo.total_registros +
       ' registros</strong>. <button id="gl-sincronizar">Sincronizar tudo da origem</button> ' +
@@ -1998,6 +2208,7 @@ Object.assign(TELAS, {
       '<button id="gl-tabela-ver">Ver registros</button></p>' +
       '<div id="gl-tabela-lista"></div><div id="gl-registro"></div>';
 
+    ligarSeletorLojaGestao();
     document.getElementById('gl-sincronizar').onclick = async () => {
       const estado = document.getElementById('gl-sinc-estado');
       try {
@@ -2166,6 +2377,284 @@ async function editarProdutoGestao(id) {
       Mensagem.ok('Produto excluído na origem.'); TELAS.gestao();
     } catch (e) { Mensagem.erro(e.message); }
   };
+}
+
+// ===== Gestão das outras lojas (Kaiross01, Logzz02, InvistaTop01):
+// mesmo padrão do Motos03 — salvar aqui escreve na origem (Worker +
+// Neon de cada loja), espelho no Dinka02, vitrines intactas.
+const ObjetoGestaoOutras = {
+  lojas: () => Transporte.chamar('/api/dinka02/gestao-outras/lojas'),
+  resumo: (loja) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/resumo'),
+  sincronizar: (loja) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/sincronizar',
+    { method: 'POST', body: '{}' }),
+  tabela: (loja, nome, busca) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/tabela/' + nome +
+    '?limite=1000' + (busca ? '&busca=' + encodeURIComponent(busca) : '')),
+  salvarProduto: (loja, d) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/produto',
+    { method: 'POST', body: JSON.stringify(d) }),
+  excluirProduto: (loja, id) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/produto/' +
+    encodeURIComponent(id), { method: 'DELETE' }),
+  salvarCategoria: (loja, d) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/categoria',
+    { method: 'POST', body: JSON.stringify(d) }),
+  excluirCategoria: (loja, id) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/categoria/' +
+    encodeURIComponent(id), { method: 'DELETE' }),
+  registro: (loja, tabela, corpo) => Transporte.chamar(
+    '/api/dinka02/gestao-outras/' + loja + '/registro/' + tabela,
+    { method: 'POST', body: JSON.stringify(corpo) }),
+};
+const LOJAS_GESTAO = [['motos03', 'Motos03'], ['kaiross01', 'Kaiross01'],
+  ['logzz02', 'Logzz02'], ['invistatop01', 'InvistaTop01 (imóveis)']];
+function seletorLojaGestao(atual) {
+  return '<p><label>Loja <select id="gl-loja">' + LOJAS_GESTAO.map(
+    ([v, rotulo]) => '<option value="' + v + '"' +
+      (v === atual ? ' selected' : '') + '>' + rotulo + '</option>')
+    .join('') + '</select></label></p>';
+}
+function ligarSeletorLojaGestao() {
+  const sel = document.getElementById('gl-loja');
+  if (sel) sel.onchange = () => {
+    sessionStorage.setItem('gl_loja', sel.value);
+    TELAS.gestao();
+  };
+}
+const MODELO_NOVO_GESTAO = {
+  kaiross01: { name: '', category_id: null, subcategory: '',
+    price_cents: 0, old_price_cents: null, stock: 0, origin: 'national',
+    tag: '', active: true, description: '', image_url: '' },
+  logzz02: { nome: '', descricao: '', preco: 0, preco_promocional: null,
+    estoque: 0, categoria: '', imagem_url: '', ativo: true,
+    comissao_percentual: null },
+  invistatop01: { title: '', location: '', type: 'residential',
+    description: '', image_url: '', total_value: 0, token_price: 0,
+    total_tokens: 1, tokens_sold: 0, yield_annual: 0, appreciation: 0,
+    term_months: 12, status: 'active' },
+};
+function nomeRegistroGestao(x) {
+  return x.name || x.nome || x.title || x.status || x.estado ||
+    x.email || '';
+}
+function precoRegistroGestao(loja, x) {
+  if (loja === 'kaiross01')
+    return x.price_cents == null ? '—' : moeda(x.price_cents / 100);
+  if (loja === 'invistatop01')
+    return x.total_value == null ? '—' : moeda(x.total_value) +
+      ' (token ' + moeda(x.token_price) + ')';
+  return x.preco == null ? '—' : moeda(x.preco);
+}
+async function renderGestaoOutraLoja(loja) {
+  const [lojasR, resumo] = await Promise.all([
+    ObjetoGestaoOutras.lojas(), ObjetoGestaoOutras.resumo(loja)]);
+  const meta = lojasR.lojas.find((l) => l.loja === loja) || {};
+  const principalR = await ObjetoGestaoOutras.tabela(loja, meta.principal);
+  const produtos = principalR.registros;
+  const categoriasR = meta.categorias
+    ? await ObjetoGestaoOutras.tabela(loja, meta.categorias)
+    : { registros: [] };
+  tela().innerHTML = cabecalho('Gestão das Lojas — ' + meta.nome,
+    'Controle absorvido da ' + meta.nome + ' (' + meta.versao_origem +
+    '): ' + String(meta.rotulo_principal || '').toLowerCase() +
+    ', categorias e pedidos. Salvar aqui escreve na origem ' +
+    '(banco da loja); a vitrine continua vendendo e o Admin antigo ' +
+    'segue no ar.') +
+    seletorLojaGestao(loja) +
+    (meta.token_configurado ? '' :
+      '<p class="explica">Token Admin desta loja ainda não chegou ' +
+      'ao Dinka02 (secret ' + esc(meta.secret) + '): publicar o ' +
+      'Dinka02 grava por dentro a partir da configurar do Neon ' +
+      'dela. Até lá, sincronizar/salvar mostra essa falta exata.</p>') +
+    '<p>Espelho no Dinka02: <strong>' + resumo.total_tabelas +
+    ' tabelas, ' + resumo.total_registros + ' registros</strong>. ' +
+    '<button id="glo-sincronizar">Sincronizar tudo da origem</button> ' +
+    '<span id="glo-sinc-estado"></span></p>' +
+    '<h3>' + esc(meta.rotulo_principal) + ' (' + produtos.length + ')</h3>' +
+    '<p><input id="glo-busca" placeholder="Buscar..."> ' +
+    '<button id="glo-novo">Novo</button></p><div id="glo-lista">' +
+    tabela([['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
+        '</strong><br><small>' + esc(x.categoria || x.category ||
+        x.type || x.subcategory || '') + '</small>'],
+      ['Preço', (x) => precoRegistroGestao(loja, x)],
+      ['Estoque/tokens', (x) => x.stock ?? x.estoque ??
+        (x.total_tokens != null
+          ? (x.tokens_sold || 0) + '/' + x.total_tokens : '—')],
+      ['Estado', (x) => seloEstado(x.status ||
+        (x.active === false || x.ativo === false ? 'inactive' : 'active'))],
+      ['', (x) => '<button data-glo-editar="' + esc(x.id) +
+        '">Ver e ajustar</button>']], produtos) + '</div>' +
+    '<div id="glo-detalhe"></div>' +
+    '<h3>Categorias</h3>' + (meta.categorias
+      ? tabela([['Nome', (c) => '<strong>' + esc(c.name) + '</strong>'],
+          ['Slug', (c) => esc(c.slug || '')],
+          ['', (c) => '<button data-glo-cat-editar="' + esc(c.id) +
+            '">Editar</button> <button data-glo-cat-excluir="' +
+            esc(c.id) + '">Excluir</button>']],
+          categoriasR.registros) +
+        '<form class="grade" id="glo-cat-form">' +
+        '<input type="hidden" name="id">' +
+        '<label>Nome da categoria <input name="name" required></label>' +
+        '<label>Slug (vazio = automático) <input name="slug"></label>' +
+        '<button>Salvar categoria na origem</button></form>'
+      : '<p class="explica">' + esc(meta.nota_categorias || '') + '</p>') +
+    '<h3>Todas as tabelas da loja</h3>' +
+    '<p>Pedidos (' + esc(meta.pedidos) + ') e o resto: escolha a ' +
+    'tabela, veja os registros e ajuste o selecionado (grava na ' +
+    'origem; lista somente leitura avisa o motivo).</p>' +
+    '<p><select id="glo-tabela">' + resumo.tabelas.map((t) =>
+      '<option value="' + esc(t.tabela) + '"' +
+      (t.tabela === meta.pedidos ? ' selected' : '') + '>' +
+      esc(t.tabela) + ' (' + t.registros + ')</option>').join('') +
+    '</select> <input id="glo-tabela-busca" placeholder="Buscar..."> ' +
+    '<button id="glo-tabela-ver">Ver registros</button> ' +
+    '<button id="glo-registro-novo">Novo registro</button></p>' +
+    '<div id="glo-tabela-lista"></div><div id="glo-registro"></div>';
+  ligarSeletorLojaGestao();
+  document.getElementById('glo-sincronizar').onclick = async () => {
+    const estado = document.getElementById('glo-sinc-estado');
+    try {
+      estado.textContent = 'sincronizando da origem...';
+      const r = await ObjetoGestaoOutras.sincronizar(loja);
+      Mensagem.ok('Sincronização completa: ' + r.total_registros +
+        ' registros da ' + meta.nome + '.');
+      TELAS.gestao();
+    } catch (e) { estado.textContent = ''; Mensagem.erro(e.message); }
+  };
+  const editar = (registro) => {
+    const caixa = document.getElementById('glo-detalhe');
+    caixa.innerHTML = '<h4>' + (registro && registro.id
+      ? esc(meta.rotulo_principal) + ' ' + esc(registro.id)
+      : 'Novo registro') + '</h4>' +
+      '<textarea id="glo-json" rows="14" style="width:100%">' +
+      esc(JSON.stringify(registro || MODELO_NOVO_GESTAO[loja] || {},
+        null, 2)) + '</textarea>' +
+      '<p><button id="glo-salvar">Salvar na origem</button>' +
+      (registro && registro.id
+        ? ' <button id="glo-excluir">' +
+          (loja === 'invistatop01' ? 'Desativar na origem'
+            : 'Excluir na origem') + '</button>' : '') + '</p>';
+    caixa.scrollIntoView();
+    document.getElementById('glo-salvar').onclick = async () => {
+      try {
+        const dados = JSON.parse(
+          document.getElementById('glo-json').value);
+        const id = registro && registro.id;
+        delete dados.id;
+        await ObjetoGestaoOutras.salvarProduto(loja,
+          { id: id || undefined, dados });
+        Mensagem.ok('Salvo na origem (vitrine atualiza).');
+        TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+    const btnExcluir = document.getElementById('glo-excluir');
+    if (btnExcluir) btnExcluir.onclick = async () => {
+      if (!confirm('Confirmar na origem (' + meta.nome + ')?')) return;
+      try {
+        await ObjetoGestaoOutras.excluirProduto(loja, registro.id);
+        Mensagem.ok('Feito na origem.'); TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  };
+  const ligarEditar = (lista) => {
+    document.querySelectorAll('[data-glo-editar]').forEach((b) => {
+      b.onclick = () => editar(lista.find(
+        (x) => String(x.id) === b.dataset.gloEditar));
+    });
+  };
+  ligarEditar(produtos);
+  document.getElementById('glo-novo').onclick = () => editar(null);
+  document.getElementById('glo-busca').oninput = async (ev) => {
+    const r = await ObjetoGestaoOutras.tabela(
+      loja, meta.principal, ev.target.value);
+    document.getElementById('glo-lista').innerHTML = tabela(
+      [['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
+          '</strong>'],
+       ['Preço', (x) => precoRegistroGestao(loja, x)],
+       ['', (x) => '<button data-glo-editar="' + esc(x.id) +
+          '">Ver e ajustar</button>']], r.registros);
+    ligarEditar(r.registros);
+  };
+  if (meta.categorias) {
+    document.querySelectorAll('[data-glo-cat-editar]').forEach((b) => {
+      b.onclick = () => {
+        const c = categoriasR.registros.find(
+          (x) => String(x.id) === b.dataset.gloCatEditar);
+        const f = document.getElementById('glo-cat-form');
+        f.id.value = c.id; f.name.value = c.name;
+        f.slug.value = c.slug || ''; f.scrollIntoView();
+      };
+    });
+    document.querySelectorAll('[data-glo-cat-excluir]').forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm('Excluir esta categoria na origem?')) return;
+        try {
+          await ObjetoGestaoOutras.excluirCategoria(
+            loja, b.dataset.gloCatExcluir);
+          Mensagem.ok('Categoria excluída na origem.'); TELAS.gestao();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+    });
+    ligarFormulario('glo-cat-form', async (d) => {
+      await ObjetoGestaoOutras.salvarCategoria(loja, {
+        id: d.id || undefined, name: d.name,
+        slug: d.slug || undefined });
+      Mensagem.ok('Categoria salva na origem.'); TELAS.gestao();
+    });
+  }
+  const abrirRegistro = (nomeTabela, registro) => {
+    const caixa = document.getElementById('glo-registro');
+    caixa.innerHTML = '<h4>Registro ' +
+      esc((registro && registro.id) ?? 'novo') + ' de ' +
+      esc(nomeTabela) + '</h4>' +
+      '<textarea id="glo-registro-json" rows="14" style="width:100%">' +
+      esc(JSON.stringify(registro || {}, null, 2)) + '</textarea>' +
+      '<p><button id="glo-registro-salvar">Salvar na origem</button>' +
+      (registro && registro.id
+        ? ' <button id="glo-registro-excluir">Excluir na origem</button>'
+        : '') + '</p>';
+    document.getElementById('glo-registro-salvar').onclick = async () => {
+      try {
+        const dados = JSON.parse(
+          document.getElementById('glo-registro-json').value);
+        await ObjetoGestaoOutras.registro(loja, nomeTabela, registro
+          ? { acao: 'update', dados, match: { id: registro.id } }
+          : { acao: 'insert', dados });
+        Mensagem.ok('Registro salvo na origem.'); TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+    const btn = document.getElementById('glo-registro-excluir');
+    if (btn) btn.onclick = async () => {
+      if (!confirm('Excluir este registro na origem?')) return;
+      try {
+        await ObjetoGestaoOutras.registro(loja, nomeTabela,
+          { acao: 'delete', match: { id: registro.id } });
+        Mensagem.ok('Registro excluído na origem.'); TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  };
+  document.getElementById('glo-tabela-ver').onclick = async () => {
+    const nomeTabela = document.getElementById('glo-tabela').value;
+    const busca = document.getElementById('glo-tabela-busca').value;
+    try {
+      const r = await ObjetoGestaoOutras.tabela(loja, nomeTabela, busca);
+      document.getElementById('glo-tabela-lista').innerHTML =
+        '<p>' + r.total + ' registro(s) em ' + esc(nomeTabela) + '</p>' +
+        tabela([['ID', (x) => esc(x.id ?? x.key ?? '—')],
+          ['Resumo', (x) => esc(String(nomeRegistroGestao(x))
+            .slice(0, 80))],
+          ['', (x) => '<button data-glo-registro="' + esc(x.id ?? '') +
+            '">Ver e ajustar</button>']], r.registros);
+      document.querySelectorAll('[data-glo-registro]').forEach((b) => {
+        b.onclick = () => abrirRegistro(nomeTabela, r.registros.find(
+          (x) => String(x.id) === b.dataset.gloRegistro));
+      });
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  document.getElementById('glo-registro-novo').onclick = () =>
+    abrirRegistro(document.getElementById('glo-tabela').value, null);
 }
 
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],

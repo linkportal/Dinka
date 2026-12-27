@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Publica o Worker "dinka02" (site+API, sem "-api") preservando os
-// bindings API_MOTOS03/API_KAIROSS01/API_INVISTATOP01 (fetch entre
+// bindings API_MOTOS03/API_KAIROSS01/API_LOGZZ02/API_INVISTATOP01 (fetch entre
 // workers.dev da mesma conta dá 404) e os secrets A/B lidos por dentro da
 // Configurar do projeto Neon dinka02. Nenhum valor é impresso.
 // Uso: node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs
@@ -82,6 +82,23 @@ async function tokenMotos() {
   }
   return null;
 }
+// Token Admin das outras lojas absorvidas na Gestão das Lojas
+// (Kaiross01/Logzz02/InvistaTop01): letra A (ADMIN_TOKEN) da
+// configurar (colunas chave/valor) do Neon de cada projeto, lido
+// por dentro para gravar o secret *_ADMIN_TOKEN do Worker dinka02,
+// igual ao MOTOS_ADMIN_TOKEN. Valor nunca é impresso.
+const OUTRAS_LOJAS = [
+  { secret: 'KAIROSS_ADMIN_TOKEN', neonProjeto: 'kaiross', neonBanco: 'kaiross' },
+  { secret: 'LOGZZ_ADMIN_TOKEN', neonProjeto: 'Logzz', neonBanco: 'neondb' },
+  { secret: 'INVISTATOP_ADMIN_TOKEN', neonProjeto: 'invista-top', neonBanco: 'neondb' },
+];
+async function tokenOutraLoja(loja) {
+  try {
+    const uri = await uriProjeto(loja.neonProjeto, loja.neonBanco);
+    const cfg = await lerConfigurar(uri);
+    return cfg.ADMIN_TOKEN || null;
+  } catch { return null; }
+}
 async function lerConfigurar(uri) {
   const rows = await sqlNeon({ DATABASE_URL: uri },
     'select chave, valor from configurar', []);
@@ -126,6 +143,7 @@ async function principal() {
     bindings: [
       { type: 'service', name: 'API_MOTOS03', service: 'motos03' },
       { type: 'service', name: 'API_KAIROSS01', service: 'kaiross01' },
+      { type: 'service', name: 'API_LOGZZ02', service: 'logzz02' },
       { type: 'service', name: 'API_INVISTATOP01', service: 'invistatop01' }],
     keep_bindings: ['secret_text', 'service'] })],
     { type: 'application/json' }));
@@ -144,6 +162,18 @@ async function principal() {
     console.log('AVISO: token Admin do Motos03 não encontrado na ' +
       'configurar do Neon motos; assistente de marketplaces vai ' +
       'mostrar essa falta exata');
+  }
+  for (const loja of OUTRAS_LOJAS) {
+    const tokenLoja = await tokenOutraLoja(loja);
+    if (tokenLoja) {
+      await cf(conta, token, 'PUT', '/workers/scripts/dinka02/secrets',
+        { name: loja.secret, text: tokenLoja, type: 'secret_text' });
+      console.log('secret ' + loja.secret + ' gravado (valor não exibido)');
+    } else {
+      console.log('AVISO: token Admin de ' + loja.neonProjeto +
+        ' não encontrado na configurar do Neon; Gestão das Lojas ' +
+        'vai mostrar essa falta exata (' + loja.secret + ')');
+    }
   }
   await cf(conta, token, 'POST', '/workers/scripts/dinka02/subdomain',
     { enabled: true });
@@ -322,6 +352,11 @@ async function principal() {
   console.log('relatório sem token (esperado 401): HTTP ' + semTokenRel.status);
   const semTokenMkt = await fetch(url + '/api/dinka02/marketplaces/estado');
   console.log('marketplaces sem token (esperado 401): HTTP ' + semTokenMkt.status);
+  r = await chamar('GET', '/api/dinka02/gestao-outras/lojas');
+  console.log('gestão outras lojas ao vivo: HTTP ' + r.status + ' ' +
+    (r.dados.lojas || []).map((l) => l.loja +
+      ':binding=' + l.binding_presente +
+      '/token=' + l.token_configurado).join(' '));
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);
 
