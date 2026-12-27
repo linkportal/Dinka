@@ -10,6 +10,8 @@ const { sqlNeon } = require('./neon.cjs');
 const { criarConfigurar, lojaSql } = require('./configurar.cjs');
 const { criarDinka01, CONFIG } = require('./dinka01.cjs');
 const { criarAcesso } = require('./acesso.cjs');
+const { criarBackup } = require('./backup.cjs');
+const { montarZip } = require('./zip.cjs');
 
 const RAIZ = path.join(__dirname, '..');
 const seed = require(path.join(RAIZ, 'shared', 'seed.js'));
@@ -22,7 +24,21 @@ function montarManipulador() {
   const configurar = criarConfigurar({
     loja: lojaSql(sqlNeon), workerNome: CONFIG.servico });
   const acesso = criarAcesso({ loja: lojaSql(sqlNeon), configurar });
-  const api = criarDinka01({ sqlNeon, seed, acesso });
+  const fonteCodigo = {};
+  const andar = (dir, base) => {
+    for (const nome of fs.readdirSync(dir)) {
+      if (['node_modules', '.git', 'data', 'backups'].includes(nome)) continue;
+      if (nome === '.env' || nome.endsWith('.zip') || nome.endsWith('.db')) continue;
+      const cheio = path.join(dir, nome);
+      const rel = base ? base + '/' + nome : nome;
+      if (rel === 'worker.js') continue; // gerado
+      if (fs.statSync(cheio).isDirectory()) andar(cheio, rel);
+      else fonteCodigo[rel] = fs.readFileSync(cheio, 'utf8');
+    }
+  };
+  andar(RAIZ, '');
+  const api = criarDinka01({ sqlNeon, seed, acesso,
+    criarBackup, montarZip, fonteCodigo });
   return async function tratar(req, env) {
     const caminho = new URL(req.url).pathname;
     let r = await configurar.tratar(req, env);

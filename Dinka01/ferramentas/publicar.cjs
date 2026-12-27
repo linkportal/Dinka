@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const CONFIG_PUB = {"raiz": path.join(__dirname, '..'), "configurar": "api/configurar.cjs", "neon": "api/neon.cjs", "neonAjudante": "../framework-renato/ferramentas/neon-conector.py", "neonProjetoId": "sparkling-star-44795216", "neonProjeto": "dinka01", "neonBanco": "dinka01", "worker": "dinka01", "versao": "1.2.0", "url": "https://dinka01.linkportal.workers.dev", "paginasConferir": ["/login.html"]};
+const CONFIG_PUB = {"raiz": path.join(__dirname, '..'), "configurar": "api/configurar.cjs", "neon": "api/neon.cjs", "neonAjudante": "../framework-renato/ferramentas/neon-conector.py", "neonProjetoId": "sparkling-star-44795216", "neonProjeto": "dinka01", "neonBanco": "dinka01", "worker": "dinka01", "versao": "1.2.1", "url": "https://dinka01.linkportal.workers.dev", "paginasConferir": ["/login.html"]};
 const RAIZ = CONFIG_PUB.raiz;
 const { descriptografar } = require(path.join(RAIZ, CONFIG_PUB.configurar));
 const { sqlNeon } = require(path.join(RAIZ, CONFIG_PUB.neon));

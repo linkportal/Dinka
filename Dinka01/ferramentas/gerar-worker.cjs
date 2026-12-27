@@ -25,6 +25,20 @@ const ESTATICOS = ['index.html', 'login.html', 'css/style.css',
 const arquivos = {};
 for (const rel of ESTATICOS)
   arquivos[rel] = fs.readFileSync(path.join(raiz, rel), 'utf8');
+// Fonte completa p/ o backup do código (.zip) na nuvem: sem .env,
+// sem dados/backups, sem o worker.js gerado.
+const fonteCodigo = {};
+(function andar(dir, base) {
+  for (const nome of fs.readdirSync(dir)) {
+    if (['node_modules', '.git', 'data', 'backups'].includes(nome)) continue;
+    if (nome === '.env' || nome.endsWith('.zip') || nome.endsWith('.db')) continue;
+    const cheio = path.join(dir, nome);
+    const rel = base ? base + '/' + nome : nome;
+    if (rel === 'worker.js') continue;
+    if (fs.statSync(cheio).isDirectory()) andar(cheio, rel);
+    else fonteCodigo[rel] = fs.readFileSync(cheio, 'utf8');
+  }
+})(raiz, '');
 const seedCodigo = fs.readFileSync(path.join(raiz, 'shared', 'seed.js'), 'utf8');
 
 const worker =
@@ -33,6 +47,8 @@ const worker =
   embutir('neon.cjs', '__neon', '{ sqlNeon }') +
   embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
   embutir('acesso.cjs', '__acessoMod', '{ criarAcesso }') +
+  embutir('backup.cjs', '__backup', '{ criarBackup, BACKUP_EXCLUIR }') +
+  embutir('zip.cjs', '__zip', '{ montarZip }') +
   embutir('dinka01.cjs', '__dinka01', '{ criarDinka01, CONFIG }') +
   'const __seed = (() => { const module = { exports: {} }; ' +
   'const window = {}; ' + seedCodigo +
@@ -41,7 +57,8 @@ const worker =
   'const __arquivos = ' + JSON.stringify(arquivos) + ';\n' +
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __dinka01.CONFIG.servico });\n' +
   'const __acesso = __acessoMod.criarAcesso({ loja: __configurar.lojaSql(__neon.sqlNeon), configurar: __cfg });\n' +
-  'const __api = __dinka01.criarDinka01({ sqlNeon: __neon.sqlNeon, seed: __seed, acesso: __acesso });\n' +
+  'const __fonte = ' + JSON.stringify(fonteCodigo) + ';\n' +
+  'const __api = __dinka01.criarDinka01({ sqlNeon: __neon.sqlNeon, seed: __seed, acesso: __acesso, criarBackup: __backup.criarBackup, montarZip: __zip.montarZip, fonteCodigo: __fonte });\n' +
   'const __tipos = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8" };\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +

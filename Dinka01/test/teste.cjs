@@ -2,6 +2,8 @@
 'use strict';
 const assert = require('assert');
 const { criarDinka01 } = require('../api/dinka01.cjs');
+const { criarBackup } = require('../api/backup.cjs');
+const { montarZip } = require('../api/zip.cjs');
 const seed = require('../shared/seed.js');
 
 let testes = 0;
@@ -66,6 +68,23 @@ function bancoFalso() {
       estado.meta[chave] = params[0];
       return [];
     }
+    if (q.includes('information_schema.tables'))
+      return ['records','meta','audit','users','sessions','configurar']
+        .map((table_name) => ({ table_name }));
+    if (q.includes('json_agg'))
+      return [{ tabela: 'records', linhas: estado.records },
+              { tabela: 'meta', linhas: [{ chave: 'revision', valor: '6' }] },
+              { tabela: 'audit', linhas: estado.audit }];
+    if (q.includes('pg_index'))
+      return [{ coluna: 'collection' }, { coluna: 'id' }];
+    if (q.includes('information_schema.columns'))
+      return ['collection','id','data'].map((column_name) => ({ column_name }));
+    if (q.includes('from backup_registro')) return [];
+    if (q.startsWith('create table')) return [];
+    if (q.startsWith('insert into backup_registro')) return [];
+    if (q.includes('jsonb_populate_recordset')) {
+      estado.importSql = query; return [];
+    }
     if (q.includes('from audit where action like'))
       return estado.audit.slice().reverse();
     throw new Error('SQL falso não conhece: ' + q.slice(0, 90));
@@ -75,7 +94,8 @@ function bancoFalso() {
 
 async function principal() {
   const { sql, estado } = bancoFalso();
-  const api = criarDinka01({ sqlNeon: sql, seed });
+  const api = criarDinka01({ sqlNeon: sql, seed, criarBackup, montarZip,
+    fonteCodigo: { 'api/dinka01.cjs': '// fonte', 'index.html': '<html>' } });
   const env = { DATABASE_URL: 'postgres://falso', ADMIN_TOKEN: 'token-teste' };
   const chamar = (metodo, caminho, corpo, cab) => api.tratar(new Request(
     'http://localhost' + caminho, { method: metodo,
@@ -136,6 +156,35 @@ async function principal() {
     .some((e) => e.action === 'data.save'));
   r = await chamar('GET', '/api/bootstrap');
   ok('sem sessão 401', r.status === 401);
+
+  // Backup padrão: export sem users/sessions/configurar; import por
+  // id (records sem id único: on conflict do nothing); zip do código.
+  r = await chamar('POST', '/api/admin/backup', { action: 'status' },
+    { Cookie: cookie });
+  ok('backup status vencido', r.status === 200 && (await r.json()).vencido);
+  r = await chamar('POST', '/api/admin/backup', { action: 'export' },
+    { Cookie: cookie });
+  const exp = await r.json();
+  ok('backup export sem credenciais', r.status === 200 &&
+    exp.total_tables === 3 && !('users' in exp.payload.tables) &&
+    !('sessions' in exp.payload.tables) &&
+    !('configurar' in exp.payload.tables));
+  r = await chamar('POST', '/api/admin/backup', { action: 'import',
+    payload: { tables: { records: estado.records,
+      users: [{ id: 9, email: 'x@x' }] } } }, { Cookie: cookie });
+  const imp = await r.json();
+  ok('backup import sem apagar, users ignorada', r.status === 200 &&
+    imp.results.records.inserted === estado.records.length &&
+    imp.ignoradas.includes('users') &&
+    /on conflict \("collection", "id"\) do update/.test(estado.importSql || ''));
+  r = await chamar('POST', '/api/admin/backup', { action: 'export' });
+  ok('backup sem sessão 401', r.status === 401);
+  r = await chamar('GET', '/api/admin/backup-codigo', undefined,
+    { Cookie: cookie });
+  const zip = Buffer.from(await r.arrayBuffer());
+  ok('backup código zip válido', r.status === 200 &&
+    zip.readUInt32LE(0) === 0x04034b50 &&
+    zip.includes(Buffer.from('api/dinka01.cjs')));
 
   console.log('\n' + testes + '/' + testes + ' testes Dinka01');
 }

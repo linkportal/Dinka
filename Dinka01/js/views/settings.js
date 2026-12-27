@@ -6,6 +6,17 @@
   let users = [];
   const isAdmin = function () { return !App.offline && App.user && App.user.role === "admin"; };
 
+  async function loadBackupStatus() {
+    const el = document.getElementById("backup-status");
+    if (!el || App.offline) return;
+    const r = await App.api("/admin/backup", { method: "POST",
+      body: JSON.stringify({ action: "status" }) });
+    if (!r.ok || !r.data) { el.textContent = "Backup do BD: " + ((r.data && r.data.error) || "não foi possível conferir."); return; }
+    el.textContent = (r.data.vencido ? "⚠ " : "") + r.data.aviso +
+      (r.data.ultimoExport ? " Último: " + new Date(r.data.ultimoExport).toLocaleString("pt-BR") +
+        " (" + r.data.tabelas + " tabelas, " + r.data.registros + " registros)." : "");
+  }
+
   async function loadUsers() {
     if (!isAdmin()) return;
     const result = await App.api("/users");
@@ -63,12 +74,35 @@
           "</div><div class=\"button-row\"><button class=\"btn btn-ghost\" data-action=\"change-password\">Salvar nova senha</button></div></div></div></div>" : "") +
         '<div class="card"><div class="card-head"><h3>Dados e backup</h3></div><div class="card-body"><p class="muted small">' +
         (App.offline ? "Modo local: os dados ficam neste navegador (localStorage)." : "Dados persistidos no servidor (Neon Postgres na nuvem; SQLite só no legado local). Exporte para fazer backup ou migrar.") + "</p>" +
-        '<div class="button-row"><button class="btn btn-ghost" data-action="import-data">' + U.icon("upload") + " Importar JSON</button>" +
+        '<div class="button-row"><button class="btn btn-ghost" data-action="backup-bd">' + U.icon("download") + " Backup do BD (.json)</button>" +
+        '<button class="btn btn-ghost" data-action="backup-codigo">' + U.icon("download") + " Backup do código (.zip)</button>" +
+        '<button class="btn btn-ghost" data-action="backup-restaurar">' + U.icon("upload") + " Restaurar BD…</button>" +
+        '<button class="btn btn-ghost" data-action="import-data">' + U.icon("upload") + " Importar JSON</button>" +
         '<button class="btn btn-danger-ghost" data-action="reset-data">' + U.icon("trash") + " Restaurar demonstração</button></div>" +
-        '<input type="file" id="import-file" accept="application/json" hidden></div></div>';
+        '<p class="muted small" id="backup-status">Backup do BD: conferindo o último… (todas as tabelas de dados, menos chaves/usuários/sessões; restaurar grava por id, sem apagar nada)</p>' +
+        '<input type="file" id="import-file" accept="application/json" hidden>' +
+        '<input type="file" id="backup-file" accept="application/json" hidden></div></div>';
     },
     mount: function () {
       loadUsers();
+      loadBackupStatus();
+      document.getElementById("backup-file").addEventListener("change", async function (e) {
+        const arquivo = e.target.files[0];
+        e.target.value = "";
+        if (!arquivo) return;
+        if (!confirm('Restaurar o backup "' + arquivo.name + '"? Grava por id, sem apagar nada.')) return;
+        try {
+          const payload = JSON.parse(await arquivo.text());
+          const r = await App.api("/admin/backup", { method: "POST",
+            body: JSON.stringify({ action: "import", payload: payload }) });
+          if (!r.ok) throw new Error((r.data && r.data.error) || "restauração recusada");
+          const resumo = Object.entries(r.data.results || {})
+            .map(function (par) { return par[0] + ": " + (par[1].error ? "erro (" + par[1].error + ")" : par[1].inserted); })
+            .join(" · ");
+          App.ui.toast("Restauração concluída (sem apagar nada). " + resumo);
+          loadBackupStatus();
+        } catch (err) { App.ui.toast("Restauração não feita: " + err.message, "error"); }
+      });
       document.getElementById("import-file").addEventListener("change", function (e) {
         const file = e.target.files[0];
         if (!file) return;
@@ -107,6 +141,23 @@
         App.ui.download("dinka01-backup.json", JSON.stringify(App.store.data, null, 2), "application/json");
         App.ui.toast("Backup exportado.");
       },
+      "backup-bd": async function () {
+        const r = await App.api("/admin/backup", { method: "POST",
+          body: JSON.stringify({ action: "export" }) });
+        if (!r.ok) { App.ui.toast((r.data && r.data.error) || "Backup não feito.", "error"); return; }
+        App.ui.download("dinka01-bd-" + new Date().toISOString().slice(0, 10) + ".json",
+          JSON.stringify(r.data.payload, null, 2), "application/json");
+        App.ui.toast("Backup do BD baixado: " + r.data.total_tables + " tabelas, " +
+          r.data.total_rows + " registros (chaves/usuários/sessões fora).");
+        loadBackupStatus();
+      },
+      "backup-codigo": function () {
+        const a = document.createElement("a");
+        a.href = "/api/admin/backup-codigo";
+        a.download = "dinka01-codigo.zip";
+        a.click();
+      },
+      "backup-restaurar": function () { document.getElementById("backup-file").click(); },
       "import-data": function () { document.getElementById("import-file").click(); },
       "reset-data": function () {
         App.ui.confirm("Restaurar demonstração", "Todos os dados cadastrados serão substituídos pelos dados iniciais.", async function () {

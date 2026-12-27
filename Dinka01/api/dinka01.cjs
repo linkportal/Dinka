@@ -8,7 +8,7 @@
 // POST /api/redefinir-senha. Nenhuma senha padrão existe neste código.
 'use strict';
 
-const CONFIG = { servico: 'dinka01', versao: '1.2.0' };
+const CONFIG = { servico: 'dinka01', versao: '1.2.1' };
 const COLECOES = ['shortcuts', 'notifications', 'categories', 'products',
   'contacts', 'sales', 'purchases', 'conversations', 'channels',
   'marketplaces', 'imports', 'transactions'];
@@ -21,6 +21,10 @@ function criarDinka01(deps) {
   // Acesso direto de desenvolvimento + interruptor de produção
   // (padrão 27/12/2026, api/acesso.cjs do framework-renato).
   const acesso = deps.acesso || null;
+  // Backup padrão (Motos03): api/backup.cjs + zip do código embutido.
+  const criarBackup = deps.criarBackup || null;
+  const montarZip = deps.montarZip || null;
+  const fonteCodigo = deps.fonteCodigo || null;
 
   function json(status, corpo, extra) {
     return new Response(JSON.stringify(corpo), {
@@ -283,6 +287,33 @@ function criarDinka01(deps) {
           req.headers.get('x-requested-with') !== 'XMLHttpRequest')
         throw erro(403, 'Requisição não autorizada (CSRF).');
 
+      // Backup padrão: todas as tabelas de dados (menos configurar/
+      // users/sessions), restaurar por id sem apagar, aviso 7 dias.
+      // Admin de verdade ou acesso direto de desenvolvimento.
+      if (caminho === '/api/admin/backup' && metodo === 'POST') {
+        if (usuario.role !== 'admin')
+          throw erro(403, 'Backup exige administrador.');
+        if (!criarBackup) throw erro(501, 'Backup não montado neste servidor.');
+        const bk = criarBackup({ app: 'dinka01',
+          sql: (q, params) => sql(env, q, params || []) });
+        const r = await bk.acao(corpo);
+        await auditar(env, usuario, 'backup.' + (corpo.action || '?'),
+          r.total_rows !== undefined
+            ? r.total_tables + ' tabelas, ' + r.total_rows + ' registros' : '');
+        return json(200, r);
+      }
+      if (caminho === '/api/admin/backup-codigo' && metodo === 'GET') {
+        if (usuario.role !== 'admin')
+          throw erro(403, 'Backup do código exige administrador.');
+        if (!montarZip || !fonteCodigo)
+          throw erro(501, 'Código-fonte não embutido neste servidor.');
+        const arquivos = Object.entries(fonteCodigo)
+          .map(([nome, conteudo]) => ({ nome, conteudo }));
+        return new Response(montarZip(arquivos), { headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': 'attachment; filename="dinka01-codigo-v' +
+            CONFIG.versao + '.zip"' } });
+      }
       if (caminho === '/api/bootstrap' && metodo === 'GET') {
         const { dados, revisao } = await todosDados(env);
         return json(200, { user: publico(usuario), data: dados, revision: revisao });
