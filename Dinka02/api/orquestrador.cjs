@@ -69,7 +69,7 @@ function transitar(publicacao, para, quem) {
 }
 
 const PROMESSAS_PROIBIDAS = [
-  'emagreça', 'emagrece', 'cura ', 'milagre', 'garantido 100%',
+  'emagreça', 'emagrece', 'emagreca', 'cura ', 'milagre', 'garantido 100%',
   'renda garantida', 'fique rico', 'antes e depois',
 ];
 
@@ -105,12 +105,13 @@ function adaptar(publicacao, canal) {
   }
   const link = publicacao.link_checkout || publicacao.link || '';
   const canalAquecendo = ['a_criar', 'aquecendo'].includes(canal.estado);
-  if (link && regra.aceitaLink && !canalAquecendo) texto += '\n' + link;
-  if (link && canalAquecendo) {
+  const canalSemLink = canalAquecendo || ['bloqueado','limitado','a_vincular','a_cadastrar'].includes(canal.estado);
+  if (link && regra.aceitaLink && !canalSemLink) texto += '\n' + link;
+  if (link && canalSemLink) {
     avisos.push('Contenção: canal ' + canal.nome + ' está ' + canal.estado +
       ' — link de venda retirado (conta nova aquece sem link).');
   }
-  if (link && !regra.aceitaLink && tipo !== 'marketplace') {
+  if (link && !regra.aceitaLink && tipo !== 'marketplace' && !canalSemLink) {
     avisos.push(regra.rotulo + ' não aceita link clicável no texto: usar "link na bio".');
     texto += '\nLink na bio.';
   }
@@ -126,7 +127,7 @@ function adaptar(publicacao, canal) {
     canal_tipo: tipo,
     titulo: cortar(publicacao.titulo, regra.limiteTitulo),
     texto: cortar(texto, regra.limiteTexto),
-    link: regra.aceitaLink && !canalAquecendo ? link : '',
+    link: regra.aceitaLink && !canalSemLink ? link : '',
     hashtags: tags,
     estado: 'preparada_sem_postar',
     avisos,

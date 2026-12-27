@@ -24,12 +24,13 @@ const worker =
   embutir('nucleo.cjs', '__nucleo', '{ criarApi }') +
   embutir('orquestrador.cjs', '__orq',
     '{ REGRAS_CANAL, ESTADOS_PUBLICACAO, TRANSICOES, podeTransitar, transitar, adaptar, validarContencao, montarFila }') +
+  embutir('sincronizar.cjs', '__sinc', '{ mapearProdutoMotos, PRODUTOS_LOGZZ_VERIFICADOS }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
   'const __api = __nucleo.criarApi(__config);\n' +
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });\n' +
-  'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq });\n' +
+  'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc });\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
   '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +

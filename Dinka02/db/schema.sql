@@ -173,3 +173,23 @@ create table if not exists contencao_registros (
   criado_em timestamptz default now(),
   atualizado_em timestamptz default now()
 );
+
+-- v0.2.0: sincronização de catálogo e estado real dos adaptadores.
+alter table produtos add column if not exists origem_id text;
+alter table produtos add column if not exists sincronizado_em timestamptz;
+create unique index if not exists produtos_fonte_origem_idx
+  on produtos (fonte, origem_id) where origem_id is not null;
+alter table canais add column if not exists adaptador text default '';
+alter table canais add column if not exists leitura boolean default false;
+alter table canais add column if not exists escrita boolean default false;
+alter table canais add column if not exists ultima_sincronizacao timestamptz;
+create table if not exists sincronizacoes (
+  id bigint generated always as identity primary key,
+  fonte text not null,
+  estado text default 'ok',
+  resumo jsonb default '{}'::jsonb,
+  criado_em timestamptz default now()
+);
+
+create unique index if not exists publicacao_canais_unico_idx
+  on publicacao_canais (publicacao_id, canal_id);

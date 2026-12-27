@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const orq = require('../api/orquestrador.cjs');
 const { criarDinka02, CONFIG } = require('../api/dinka02.cjs');
+const sinc = require('../api/sincronizar.cjs');
 
 let passou = 0;
 function ok(nome, fn) {
@@ -101,6 +102,27 @@ function ok(nome, fn) {
       'Mercado Livre','Shopee','invista.top','Site Wix 4','aguardando_aprovacao','Aspirador'])
       assert(seed.includes(trecho), 'seed faltou: ' + trecho);
   });
+
+
+// v0.2.0
+await ok('sync: mapeia produto Motos com desconto só quando menor', () => {
+  const p = sinc.mapearProdutoMotos({ id: 100000, name: 'Volt R1', price: '32994',
+    discount_enabled: true, discount_price: '29990', status: 'active', category_id: 100 },
+    { '100': 'Urbana' });
+  assert.strictEqual(p.preco, 29990); assert.strictEqual(p.preco_original, 32994);
+  assert.strictEqual(p.categoria, 'Urbana'); assert.strictEqual(p.origem_id, '100000');
+});
+await ok('sync: Logzz verificado, Progressiva sem preço de checkout morto', () => {
+  const [a, pr] = sinc.PRODUTOS_LOGZZ_VERIFICADOS;
+  assert.strictEqual(a.preco, 139.99); assert.strictEqual(a.comissao, 56);
+  assert.strictEqual(pr.preco, null); assert.strictEqual(pr.link_checkout, '');
+});
+await ok('contenção: canal bloqueado não recebe link', () => {
+  const pac = orq.adaptar({ titulo: 'X', texto: 'oi', link_checkout: 'https://exemplo.com' },
+    { nome: 'FB', tipo: 'facebook', estado: 'bloqueado' });
+  assert.strictEqual(pac.link, ''); assert.ok(!pac.texto.includes('exemplo.com'));
+});
+
 
   console.log('\n' + passou + ' testes passaram.');
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });

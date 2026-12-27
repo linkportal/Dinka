@@ -30,3 +30,18 @@
 - Renato aprova a publicação teste no Orquestrador (nada posta sozinho).
 - Contas Casa Prática: criação com dados dele, aquecimento, vínculo.
 - Sites Wix 2/3/4: cadastrar endereços reais em Canais.
+
+## v0.2.0 (27/12/2026)
+
+- Worker publicado preservando secrets, com service binding
+  `API_MOTOS03` para a motos03-api (sincronização de catálogo).
+- Banco: colunas de origem/sincronização, adaptador/leitura/escrita
+  nos canais, tabela `sincronizacoes`, unicidade da fila.
+- Catálogo sincronizado: 85 produtos Motos03 + 2 Logzz verificados
+  (87 no total, 84 ativos). Checkout Progressiva antigo 404: sem
+  preço até link novo conferido.
+- Canais: 17 (ML, Shopee só leitura, Nuvemshop, Bling, Wix,
+  invista.top, olxshop, Wix 3/4 a cadastrar).
+- CRM/ERP: contagens reais Motos 23 pedidos, 132 contatos,
+  13 channel_sites, sem dado pessoal copiado.
+- Testes 14/14. Nada postado; Casa Prática a criar.

@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.1.0</span>
+  <span class="selo" id="selo-versao">v0.2.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
 </header>
 <main>
@@ -330,6 +330,8 @@ const TELAS = {
     tela().innerHTML = cabecalho('Marketplaces',
       'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +
       tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],
+        ['Adaptador', (c) => esc(c.adaptador || '—')],
+        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],
         ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],
         ['Observação', (c) => esc(c.observacao)]], canais);
   },
@@ -338,6 +340,8 @@ const TELAS = {
     const produtos = await ObjetoProdutos.listar();
     tela().innerHTML = cabecalho('Produtos',
       'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +
+      '<p><button class="acao" id="sincronizar">Sincronizar catálogo Motos03 + Logzz</button> ' +
+      '<small>Busca os produtos reais da motos03-api e os verificados da Logzz. Exige token Admin (tela Admin).</small></p>' +
       tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],
         ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],
         ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],
@@ -351,6 +355,12 @@ const TELAS = {
       '<label>Link do checkout<input name="link_checkout"></label>' +
       '<label>Condição<input name="condicao" placeholder="frete grátis, paga na entrega"></label>' +
       '<div><button class="acao">Salvar produto</button></div></form>';
+    document.getElementById('sincronizar').onclick = async () => {
+      try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });
+        Mensagem.ok('Sincronizado: ' + r.gravados + ' produtos (' + r.motos03_itens + ' Motos03 + ' + r.logzz + ' Logzz).');
+        delete CACHE.produtos; TELAS.produtos();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
     ligarFormulario('f-produto', async (d) => {
       if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;
       await ObjetoProdutos.salvar(d); TELAS.produtos();
@@ -433,9 +443,13 @@ Object.assign(TELAS, {
         ['Estado', (p) => seloEstado(p.estado)],
         ['Agenda', (p) => esc(p.agendada_para || '—')],
         ['Ações', (p) => p.estado === 'aguardando_aprovacao'
-          ? '<button class="secundario" data-aprovar="' + p.id + '">Aprovar</button>'
-          : (p.estado === 'aprovada' || p.estado === 'agendada')
-            ? '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>' : '—'],
+          ? '<button class="secundario" data-aprovar="' + p.id + '">Aprovar</button> ' +
+            '<button class="secundario" data-rejeitar="' + p.id + '">Rejeitar</button>'
+          : p.estado === 'aprovada'
+            ? '<button class="secundario" data-agendar="' + p.id + '">Agendar</button> ' +
+              '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>'
+            : p.estado === 'agendada'
+              ? '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>' : '—'],
       ], pubs) +
       '<h3>Fila — estado por canal</h3>' + tabela([
         ['Canal', (f) => esc(nomeCanal(f.canal_id))],
@@ -486,6 +500,20 @@ Object.assign(TELAS, {
       if (!confirm('Aprovar esta publicação? Aprovar não posta nada: só libera preparar os pacotes por canal.')) return;
       try { const r = await ObjetoPublicacoes.acao(b.dataset.aprovar, 'aprovar', {});
         Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador();
+      } catch (e) { Mensagem.erro(e.message); }
+    });
+    tela().querySelectorAll('[data-rejeitar]').forEach((b) => b.onclick = async () => {
+      const motivo = prompt('Motivo da rejeição (fica registrado):') || '';
+      try { const r = await ObjetoPublicacoes.acao(b.dataset.rejeitar, 'rejeitar', { motivo });
+        Mensagem.ok(r.mensagem); TELAS.orquestrador();
+      } catch (e) { Mensagem.erro(e.message); }
+    });
+    tela().querySelectorAll('[data-agendar]').forEach((b) => b.onclick = async () => {
+      const quando = prompt('Agendar para (AAAA-MM-DDTHH:MM):');
+      if (!quando) return;
+      try { await ObjetoPublicacoes.acao(b.dataset.agendar, 'agendar', { agendada_para: quando });
+        Mensagem.ok('Agendada. Nada postado: monte a fila quando quiser preparar os pacotes.');
+        TELAS.orquestrador();
       } catch (e) { Mensagem.erro(e.message); }
     });
     tela().querySelectorAll('[data-fila]').forEach((b) => b.onclick = async () => {
