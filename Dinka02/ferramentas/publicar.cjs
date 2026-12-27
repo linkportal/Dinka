@@ -1,16 +1,24 @@
 #!/usr/bin/env node
-// Publica o Worker "dinka02" (site+API, sem "-api") preservando o
-// binding API_MOTOS03 e gravando os secrets A/B lidos por dentro da
+// Publica o Worker "dinka02" (site+API, sem "-api") preservando os
+// bindings API_MOTOS03/API_KAIROSS01/API_INVISTATOP01 (fetch entre
+// workers.dev da mesma conta dá 404) e os secrets A/B lidos por dentro da
 // Configurar do projeto Neon dinka02. Nenhum valor é impresso.
 // Uso: node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs
+//      [--sincronizar]   (sincroniza o catálogo de todas as lojas e
+//                         confere os 8 imóveis exemplos do InvistaTop01)
 //      [--desligar-api]  (desliga a rota workers.dev do dinka02-api
 //                         só depois da verificação verde)
+//      [--desligar-invistatop01-api]
+//                        (idem p/ o invistatop01-api, só se nenhum
+//                         Worker depender dele por service binding e
+//                         o catálogo já ler o invistatop01 sem "-api")
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { descriptografar } = require('../api/configurar.cjs');
 const { sqlNeon } = require('../api/neon.cjs');
+const { CONFIG } = require('../api/dinka02.cjs');
 
 const RAIZ = path.join(__dirname, '..');
 const NEON_AJUDANTE = path.join(RAIZ, '..', 'framework-renato',
@@ -69,6 +77,9 @@ async function cf(conta, token, metodo, caminho, corpo, form) {
 
 async function principal() {
   const desligarApi = process.argv.includes('--desligar-api');
+  const sincronizar = process.argv.includes('--sincronizar');
+  const desligarInvistaApi =
+    process.argv.includes('--desligar-invistatop01-api');
   const uri = await uriDinka02();
   const cfg = await lerConfigurar(uri);
   for (const nome of ['ADMIN_TOKEN', 'DATABASE_URL',
@@ -81,8 +92,10 @@ async function principal() {
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify({
     main_module: 'worker.js', compatibility_date: '2025-01-01',
-    bindings: [{ type: 'service', name: 'API_MOTOS03',
-      service: 'motos03-api' }],
+    bindings: [
+      { type: 'service', name: 'API_MOTOS03', service: 'motos03-api' },
+      { type: 'service', name: 'API_KAIROSS01', service: 'kaiross01' },
+      { type: 'service', name: 'API_INVISTATOP01', service: 'invistatop01' }],
     keep_bindings: ['secret_text', 'service'] })],
     { type: 'application/json' }));
   form.append('worker.js', new Blob([codigo],
@@ -110,7 +123,7 @@ async function principal() {
   const health = await esperar(async () => {
     const r = await fetch(url + '/api/health');
     const d = await r.json();
-    if (!r.ok || d.database !== 'neon conectado' || d.versao !== '0.5.0')
+    if (!r.ok || d.database !== 'neon conectado' || d.versao !== CONFIG.versao)
       throw new Error('health ainda não verde: ' + JSON.stringify(d));
     return d;
   });
@@ -162,6 +175,63 @@ async function principal() {
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);
 
+  if (sincronizar || desligarInvistaApi) {
+    // Catálogo lê o InvistaTop01 sem "-api" (api/catalogo.cjs) e a
+    // base do Logzz02 também sem "-api"; sincroniza e confere que
+    // os 8 imóveis exemplos entraram no Dinka02.
+    r = await chamar('POST', '/api/dinka02/sincronizar', {});
+    const fontes = (r.dados && r.dados.fontes) || {};
+    console.log('sincronizar catálogo: HTTP ' + r.status + ' ' +
+      Object.keys(fontes).map((f) => f + '=' + fontes[f].produtos +
+        ' produtos/' + fontes[f].categorias + ' categorias').join(' · ') +
+      ' totais=' + JSON.stringify(r.dados.totais) +
+      ' erros=' + JSON.stringify(r.dados.erros || r.dados.erro || []));
+    if (r.status !== 200 || !fontes.invistatop01 ||
+        fontes.invistatop01.produtos !== 8)
+      throw new Error('sincronização não trouxe os 8 imóveis exemplos');
+    const produtos = await (await fetch(
+      url + '/api/dados/produtos?limite=5000')).json();
+    const imoveis = produtos.filter((x) => x.fonte === 'invistatop01');
+    console.log('imóveis exemplos no Dinka02: ' + imoveis.length +
+      ' (' + imoveis.filter((x) => x.ativo).length + ' ativos) — ' +
+      imoveis.map((x) => x.nome).join(' | '));
+    if (imoveis.length !== 8)
+      throw new Error('Dinka02 sem os 8 imóveis exemplos após sincronizar');
+    const invHealth = await (await fetch(
+      'https://invistatop01.' + sub.result.subdomain +
+      '.workers.dev/api/health')).json();
+    console.log('invistatop01 health: ' + JSON.stringify(invHealth));
+    if (!invHealth.ok || invHealth.database !== 'neon conectado')
+      throw new Error('invistatop01 health não verde');
+  }
+
+  if (desligarInvistaApi) {
+    // Sem nada depender: nenhum Worker pode ter service binding para
+    // invistatop01-api (o Dinka02 já lê invistatop01 sem "-api").
+    const scripts = (await cf(conta, token, 'GET', '/workers/scripts'))
+      .result || [];
+    const dependentes = [];
+    for (const s of scripts) {
+      if (s.id === 'invistatop01-api') continue;
+      const cfgScript = await cf(conta, token, 'GET',
+        '/workers/scripts/' + s.id + '/settings').catch(() => null);
+      const bindings = (cfgScript && cfgScript.result &&
+        cfgScript.result.bindings) || [];
+      if (bindings.some((b) => b.service === 'invistatop01-api'))
+        dependentes.push(s.id);
+    }
+    console.log('Workers com binding p/ invistatop01-api: ' +
+      (dependentes.join(',') || 'nenhum') +
+      ' (conferidos ' + scripts.length + ' scripts)');
+    if (dependentes.length)
+      throw new Error('invistatop01-api ainda tem dependentes: ' +
+        dependentes.join(','));
+    // Só a rota workers.dev; script e secrets ficam guardados
+    // (reversível), igual ao dinka02-api. Nada é apagado.
+    await cf(conta, token, 'POST',
+      '/workers/scripts/invistatop01-api/subdomain', { enabled: false });
+    console.log('rota invistatop01-api desligada (script preservado)');
+  }
   if (desligarApi) {
     // Só a rota workers.dev do antigo dinka02-api; script e secrets
     // ficam guardados (reversível), nada é apagado.

@@ -107,3 +107,34 @@
   (teste), sem token 401.
 - Republicar: `node ferramentas/gerar-worker.cjs &&
   node ferramentas/publicar.cjs` (lê A/B/D/E da configurar por dentro).
+
+## v0.5.1 (27/12/2026) — Fechamento da absorção InvistaTop01/Logzz02
+- Catálogo (`api/catalogo.cjs`) não chama mais nenhum "-api" dessas
+  lojas: InvistaTop01 em
+  https://invistatop01.linkportal.workers.dev/api/properties e base
+  do Logzz02 https://logzz02.linkportal.workers.dev (só verificados,
+  sem catálogo público).
+- Sincronização ao vivo verde: 109 produtos (Motos03 85, Kaiross01
+  12, Logzz 4, **InvistaTop01 8 imóveis exemplos, 8 ativos**) e 61
+  categorias (46+7+4+4; Invista: residential 3, logistics 2,
+  commercial 2, premium 1). Conferido também em
+  `/api/dados/produtos` e `/api/dados/categorias`.
+- Correções que a sincronização exigiu: upsert em lote
+  (`jsonb_to_recordset`, um por tabela/fonte — linha a linha
+  estourava o limite de subrequests do Worker), DDL de categorias
+  um comando por vez (Neon prepared statement) e service bindings
+  `API_KAIROSS01`/`API_INVISTATOP01` além do `API_MOTOS03` (fetch
+  entre workers.dev da mesma conta responde 404).
+- Worker `dinka02` 0.5.1 publicado preservando secrets A/B e
+  bindings; health neon conectado. Testes 86/86.
+- Sem nada depender (nenhum dos 12 Workers com service binding para
+  ele; Dinka02 lendo o sem "-api"), a rota workers.dev do
+  `invistatop01-api` foi **desligada** igual ao `dinka02-api`:
+  script e secrets preservados, reversível (404 código 1042 na rota
+  antiga). Healths verdes depois: `invistatop01` 0.3.0 neon
+  conectado (8 imóveis em `/api/properties`) e `dinka02` 0.5.1 neon
+  conectado.
+- Republicar/sincronizar: `node ferramentas/gerar-worker.cjs &&
+  node ferramentas/publicar.cjs --sincronizar` (lê A/B/D/E da
+  configurar por dentro; `--desligar-invistatop01-api` repete a
+  conferência de dependências antes de desligar a rota).

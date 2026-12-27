@@ -42,9 +42,12 @@ const PROMPT = { prompt_original: promptOriginal, prompt_revisao: 5 };
 function objetos(idProjeto) {
   return [
     ['deploy', [{ id_projeto: idProjeto, plataforma: 'cloudflare-worker',
-      comando_publicar: 'node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs (Worker dinka02, ver PUBLICACAO.md)',
+      url: 'https://dinka02.linkportal.workers.dev',
+      versao_publicada: '0.5.1',
+      health_url: 'https://dinka02.linkportal.workers.dev/api/health',
+      comando_publicar: 'node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs --sincronizar (Worker dinka02, ver PUBLICACAO.md)',
       status: 'ativo',
-      observacao: 'Worker dinka02 v0.5.0 ao vivo (site+API, binding API_MOTOS03); rota dinka02-api desligada, script preservado.' }]],
+      observacao: 'Worker dinka02 v0.5.1 ao vivo (site+API, bindings API_MOTOS03/API_KAIROSS01/API_INVISTATOP01); catálogo 109 produtos/61 categorias com 8 imóveis exemplos do InvistaTop01 sem "-api"; rotas dinka02-api e invistatop01-api desligadas, scripts preservados.' }]],
     ['conexao', [{ id_projeto: idProjeto, provedor: 'neon-postgres',
       projeto_neon: 'dinka02 (curly-violet-02663822)', banco_dados: 'dinka02', timeout_ms: 10000,
       observacao: 'Um projeto Neon só do Dinka02; schema+seed em db/. Connection string é a letra B, não mora aqui.' }]],

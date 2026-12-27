@@ -1,7 +1,7 @@
 // Testes do catálogo multi-loja — sem banco, sem rede.
 // Fixtures resumidas de respostas reais conferidas em 27/12/2026:
 // motos03-api 85 itens/45 categorias, kaiross01 /api/products 12,
-// invistatop01 /api/properties [] (fixture de imóvel é só formato).
+// invistatop01 /api/properties 8 imóveis exemplos (fixture é só formato).
 // Rodar: node test/teste-catalogo.cjs
 'use strict';
 const assert = require('assert');
@@ -40,7 +40,7 @@ const KAIROSS = [
     oldPrice: 329.9, stock: 57, origin: 'nacional', tag: 'mais-vendido',
     sales: 903, active: true },
 ];
-// Formato real da rota /api/properties (ao vivo hoje é [] — 0 imóveis).
+// Formato real da rota /api/properties (ao vivo: 8 imóveis exemplos).
 const INVISTA = [
   { id: 'fixture-formato', title: 'Imóvel (fixture de formato)', location: '—',
     type: 'Apartamento', total_value: 500000, token_price: 1000,
@@ -85,8 +85,15 @@ const ROTAS_OK = {
     assert.strictEqual(cat.FONTES.kaiross01.produtosUrl,
       'https://kaiross01.linkportal.workers.dev/api/products');
     assert.strictEqual(cat.FONTES.invistatop01.produtosUrl,
-      'https://invistatop01-api.linkportal.workers.dev/api/properties');
+      'https://invistatop01.linkportal.workers.dev/api/properties');
+    assert.strictEqual(cat.FONTES.invistatop01.base,
+      'https://invistatop01.linkportal.workers.dev');
+    assert.strictEqual(cat.FONTES.logzz.base,
+      'https://logzz02.linkportal.workers.dev');
     assert.strictEqual(cat.FONTES.logzz.produtosUrl, null);
+    assert.strictEqual(cat.FONTES.motos03.binding, 'API_MOTOS03');
+    assert.strictEqual(cat.FONTES.kaiross01.binding, 'API_KAIROSS01');
+    assert.strictEqual(cat.FONTES.invistatop01.binding, 'API_INVISTATOP01');
   });
 
   await ok('SQL_CATEGORIAS: tabela nova com unique fonte+origem_id', () => {
@@ -162,15 +169,20 @@ const ROTAS_OK = {
     assert.strictEqual(r.fontes.invistatop01.produtos, 1);
     assert.strictEqual(r.totais.produtos, 10);
     assert.strictEqual(r.totais.categorias, 10);
-    // DDL + upserts com on conflict (rodar de novo não duplica).
+    // DDL + upserts EM LOTE com on conflict (rodar de novo não
+    // duplica; lote evita o limite de subrequests do Worker).
     assert(chamadasSql[0].texto.includes('create table if not exists categorias'));
     const ups = chamadasSql.filter((c) => c.texto.includes('insert into'));
-    assert.strictEqual(ups.length, 20);
+    assert.strictEqual(ups.length, 8); // 4 fontes x categorias/produtos
     assert(ups.every((c) => c.texto.includes('on conflict (fonte, origem_id)')));
+    assert(ups.every((c) => c.texto.includes('jsonb_to_recordset')));
+    const linhasLote = ups.reduce(
+      (s, c) => s + JSON.parse(c.params[0]).length, 0);
+    assert.strictEqual(linhasLote, 20);
     // loja_id resolvido pelo nome da loja.
     const prodMotos = ups.find((c) => c.texto.includes('insert into produtos') &&
-      c.params[8] === 'motos03');
-    assert.strictEqual(prodMotos.params[1], 1);
+      JSON.parse(c.params[0])[0].fonte === 'motos03');
+    assert.strictEqual(JSON.parse(prodMotos.params[0])[0].loja_id, 1);
     // Segunda rodada: mesmas contagens.
     const r2 = await cat.sincronizarCatalogo({
       sql: sqlMock([]), fetchImpl: fetchMock(ROTAS_OK), env: {},
@@ -182,7 +194,7 @@ const ROTAS_OK = {
   await ok('sync: erro numa fonte não derruba as outras', async () => {
     const rotas = Object.assign({}, ROTAS_OK, {
       [cat.FONTES.kaiross01.produtosUrl]: () => respostaJson({ erro: 'x' }, 500),
-      [cat.FONTES.invistatop01.produtosUrl]: [], // fato ao vivo: 0 imóveis
+      [cat.FONTES.invistatop01.produtosUrl]: [], // fonte vazia não derruba as outras
     });
     const r = await cat.sincronizarCatalogo({
       sql: sqlMock([]), fetchImpl: fetchMock(rotas), env: {},

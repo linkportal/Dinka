@@ -57,3 +57,15 @@ sociais Casa Prática, marketplaces vinculados e 4 sites tipo Wix.
   IA, Auditoria e Backup JSON, com telas e rotas só Admin.
 - Dinka01 também na nuvem: https://dinka01.linkportal.workers.dev
   (Neon próprio, ids do SQLite preservados, local intacto na 3123).
+
+## Estado (27/12/2026, v0.5.1)
+- Fechamento da absorção: catálogo lê InvistaTop01 sem "-api"
+  (https://invistatop01.linkportal.workers.dev/api/properties) e a
+  base do Logzz02 também sem "-api". Sincronizado ao vivo: 109
+  produtos e 61 categorias, com os **8 imóveis exemplos** do
+  InvistaTop01 ativos no Dinka02.
+- Rota `invistatop01-api` desligada (script/secrets preservados,
+  reversível), igual ao `dinka02-api`. Healths: dinka02 0.5.1 e
+  invistatop01 0.3.0, neon conectado. Testes 86/86.
+- Bindings do Worker dinka02: API_MOTOS03, API_KAIROSS01 e
+  API_INVISTATOP01 (fetch entre workers.dev da mesma conta dá 404).

@@ -10,16 +10,17 @@
 // - Kaiross01:  /api/products (12). Não há rota pública de categorias
 //               (/api/categories cai no HTML do Admin): as categorias
 //               (7) vêm do campo category de cada produto, sub em dados.
-// - Logzz02:    logzz02-api não expõe catálogo público (404 em
+// - Logzz02:    logzz02 (sem "-api") não expõe catálogo público (404 em
 //               /api/produtos, /api/catalogo, /api/dados/produtos...).
 //               Entram só os produtos verificados de sincronizar.cjs
 //               (Aspirador e Progressiva com preço/comissão
 //               conferidos em 27/12; OAMERICAN FIT afiliação ativa
 //               sem oferta conferida; Macaquinho DivaSlim aguardando
 //               produtor desde 16/12). Nada inventado.
-// - InvistaTop01: invistatop01-api /api/properties público, hoje []
-//               (0 imóveis é fato; ?status=inactive também []). As
-//               categorias virão do campo type quando houver imóvel.
+// - InvistaTop01: invistatop01 (sem "-api") /api/properties público,
+//               8 imóveis exemplos recuperados do backup de 05/12/2026
+//               (conferidos ao vivo em 27/12/2026). As categorias vêm
+//               do campo type de cada imóvel.
 //
 // Escrita idempotente: upsert por (fonte, origem_id) em categorias
 // (tabela nova, ver SQL_CATEGORIAS) e em produtos (unique parcial já
@@ -48,18 +49,20 @@ const FONTES = {
     base: 'https://kaiross01.linkportal.workers.dev',
     produtosUrl: 'https://kaiross01.linkportal.workers.dev/api/products',
     categoriasUrl: null, // derivadas de product.category
+    binding: 'API_KAIROSS01', // fetch Worker->workers.dev dá 404; binding resolve
   },
   logzz: {
     loja: 'Logzz02',
-    base: 'https://logzz02-api.linkportal.workers.dev',
+    base: 'https://logzz02.linkportal.workers.dev',
     produtosUrl: null, // sem catálogo público; só verificados
     categoriasUrl: null, // derivadas dos verificados
   },
   invistatop01: {
     loja: 'InvistaTop01',
-    base: 'https://invistatop01-api.linkportal.workers.dev',
-    produtosUrl: 'https://invistatop01-api.linkportal.workers.dev/api/properties',
+    base: 'https://invistatop01.linkportal.workers.dev',
+    produtosUrl: 'https://invistatop01.linkportal.workers.dev/api/properties',
     categoriasUrl: null, // derivadas de property.type
+    binding: 'API_INVISTATOP01', // idem: service binding, sem "-api"
   },
 };
 
@@ -232,7 +235,7 @@ function mapearCategoriaInvista(tipo) {
     nome: n,
     departamento: 'imóveis',
     ativo: true,
-    dados: { origem: 'invistatop01-api /api/properties (campo type)' },
+    dados: { origem: 'invistatop01 /api/properties (campo type)' },
   };
 }
 
@@ -251,7 +254,7 @@ function mapearProdutoInvista(p) {
     origem_id: texto(p.id),
     ativo: !p.status || p.status === 'active',
     dados: {
-      origem: 'invistatop01-api /api/properties',
+      origem: 'invistatop01 /api/properties',
       location: p.location || null,
       total_value: numero(p.total_value),
       total_tokens: numero(p.total_tokens),
@@ -276,8 +279,12 @@ function listaDe(dados, url) {
 }
 
 async function buscarLista(fetchImpl, env, fonte, url) {
-  const binding = fonte === 'motos03' && env && env.API_MOTOS03;
-  const r = binding ? await env.API_MOTOS03.fetch(url) : await fetchImpl(url);
+  // Worker buscando outro *.workers.dev da mesma conta recebe 404;
+  // por isso Motos03/Kaiross01/InvistaTop01 vão por service binding
+  // quando o env tiver (publicar.cjs grava os três bindings).
+  const nomeBinding = FONTES[fonte] && FONTES[fonte].binding;
+  const binding = nomeBinding && env && env[nomeBinding];
+  const r = binding ? await binding.fetch(url) : await fetchImpl(url);
   if (!r || !r.ok) {
     throw new Error(fonte + ' respondeu ' + (r ? r.status : 'sem resposta') +
       ' em ' + url);
@@ -364,7 +371,10 @@ async function sincronizarCatalogo(opcoes) {
 
   let categoriasOk = true;
   try {
-    await exec(SQL_CATEGORIAS, []);
+    // Neon HTTP usa prepared statement: um comando por vez.
+    for (const comando of SQL_CATEGORIAS.split(/;\s*\n/)) {
+      if (comando.trim()) await exec(comando.trim() + ';', []);
+    }
   } catch (e) {
     categoriasOk = false;
     resultado.erros.push({ fonte: 'categorias (DDL)', erro: e.message });
@@ -389,40 +399,65 @@ async function sincronizarCatalogo(opcoes) {
         { fetchImpl, env, produtosLogzz: opcoes && opcoes.produtosLogzz });
       const lojaId = lojaIdPorNome[resumo.loja] || null;
 
+      // Upsert em LOTE (uma query por tabela/fonte via
+      // jsonb_to_recordset): um upsert por linha estoura o limite de
+      // subrequests do Worker (109 produtos + 61 categorias).
       if (categoriasOk) {
-        for (const c of semDuplicados(categorias)) {
-          if (!c.nome) { resumo.ignorados++; continue; }
+        const cats = semDuplicados(categorias).filter((c) => {
+          if (!c.nome) { resumo.ignorados++; return false; }
+          return true;
+        });
+        if (cats.length) {
           await exec(`
             insert into categorias (fonte, origem_id, nome, departamento, loja_id, ativo, dados)
-            values ($1,$2,$3,$4,$5,$6,$7::jsonb)
+            select x.fonte, x.origem_id, x.nome, x.departamento, x.loja_id, x.ativo, x.dados
+            from jsonb_to_recordset($1::jsonb) as x(fonte text, origem_id text,
+              nome text, departamento text, loja_id bigint, ativo boolean, dados jsonb)
             on conflict (fonte, origem_id) do update set
               nome=excluded.nome, departamento=excluded.departamento,
               loja_id=excluded.loja_id, ativo=excluded.ativo,
               dados=excluded.dados, atualizado_em=now()`,
-            [c.fonte, c.origem_id, c.nome, c.departamento, lojaId, c.ativo,
-             JSON.stringify(c.dados || {})]);
-          resumo.categorias++;
+            [JSON.stringify(cats.map((c) => ({
+              fonte: c.fonte, origem_id: c.origem_id, nome: c.nome,
+              departamento: c.departamento, loja_id: lojaId,
+              ativo: c.ativo, dados: c.dados || {} })))]);
+          resumo.categorias = cats.length;
         }
       }
 
-      for (const p of semDuplicados(produtos)) {
-        if (!p.nome) { resumo.ignorados++; continue; }
+      const prods = semDuplicados(produtos).filter((prod) => {
+        if (!prod.nome) { resumo.ignorados++; return false; }
+        return true;
+      });
+      if (prods.length) {
         await exec(`
           insert into produtos (nome, loja_id, categoria, preco, preco_original,
             comissao, link_checkout, condicao, fonte, origem_id, ativo, dados, sincronizado_em)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,now())
+          select x.nome, x.loja_id, x.categoria, x.preco, x.preco_original,
+            x.comissao, x.link_checkout, x.condicao, x.fonte, x.origem_id,
+            x.ativo, x.dados, now()
+          from jsonb_to_recordset($1::jsonb) as x(nome text, loja_id bigint,
+            categoria text, preco numeric, preco_original numeric,
+            comissao numeric, link_checkout text, condicao text, fonte text,
+            origem_id text, ativo boolean, dados jsonb)
           on conflict (fonte, origem_id) where origem_id is not null do update set
             nome=excluded.nome, loja_id=excluded.loja_id, categoria=excluded.categoria,
             preco=excluded.preco, preco_original=excluded.preco_original,
             comissao=excluded.comissao, link_checkout=excluded.link_checkout,
             condicao=excluded.condicao, ativo=excluded.ativo, dados=excluded.dados,
             sincronizado_em=now(), atualizado_em=now()`,
-          [p.nome, lojaId, p.categoria, p.preco, p.preco_original, p.comissao,
-           p.link_checkout, p.condicao, p.fonte, p.origem_id, p.ativo,
-           JSON.stringify(p.dados || {})]);
+          [JSON.stringify(prods.map((prod) => ({
+            nome: prod.nome, loja_id: lojaId, categoria: prod.categoria,
+            preco: prod.preco, preco_original: prod.preco_original,
+            comissao: prod.comissao, link_checkout: prod.link_checkout,
+            condicao: prod.condicao, fonte: prod.fonte,
+            origem_id: prod.origem_id, ativo: prod.ativo,
+            dados: prod.dados || {} })))]);
+      }
+      for (const prod of prods) {
         resumo.produtos++;
-        if (p.ativo) resumo.produtos_ativos++;
-        const chave = p.categoria || '(sem categoria)';
+        if (prod.ativo) resumo.produtos_ativos++;
+        const chave = prod.categoria || '(sem categoria)';
         resumo.por_categoria[chave] = (resumo.por_categoria[chave] || 0) + 1;
       }
     } catch (e) {
