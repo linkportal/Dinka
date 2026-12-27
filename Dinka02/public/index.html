@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.5.1</span>
+  <span class="selo" id="selo-versao">v0.6.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
 </header>
 <main>
@@ -98,7 +98,8 @@ const Transporte = {
   token: () => sessionStorage.getItem('dinka02_admin_token') || '',
   async chamar(caminho, opcoes) {
     const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {
-      headers: Object.assign({ 'Content-Type': 'application/json' },
+      headers: Object.assign({ 'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest' },
         Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},
         (opcoes && opcoes.headers) || {}),
     }));
@@ -1113,11 +1114,314 @@ TELAS.auditoria = async function () {
 };
 
 
+// ===== Absorção final do Dinka01: conta, marca, atalhos, notificações,
+// CRUD manual (vendas/compras/categorias/contatos).
+const ObjetoConta = {
+  chamar: (caminho, metodo, corpo) => Transporte.chamar(caminho,
+    { method: metodo || 'GET',
+      body: corpo === undefined ? undefined : JSON.stringify(corpo) }),
+  marca: () => ObjetoConta.chamar('/api/dinka02/marca'),
+  salvarMarca: (d) => ObjetoConta.chamar('/api/dinka02/marca', 'PUT', d),
+  me: () => ObjetoConta.chamar('/api/dinka02/me'),
+  login: (d) => ObjetoConta.chamar('/api/dinka02/login', 'POST', d),
+  logout: () => ObjetoConta.chamar('/api/dinka02/logout', 'POST', {}),
+  redefinirSenha: (d) => ObjetoConta.chamar('/api/dinka02/redefinir-senha', 'POST', d),
+  trocarSenha: (d) => ObjetoConta.chamar('/api/dinka02/trocar-senha', 'POST', d),
+  usuarios: () => ObjetoConta.chamar('/api/dinka02/usuarios'),
+  salvarUsuario: (d, id) => ObjetoConta.chamar(
+    '/api/dinka02/usuarios' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', d),
+  excluirUsuario: (id) => ObjetoConta.chamar('/api/dinka02/usuarios/' + id, 'DELETE'),
+  configuracoes: () => ObjetoConta.chamar('/api/dinka02/configuracoes'),
+  salvarConfiguracoes: (d) => ObjetoConta.chamar('/api/dinka02/configuracoes', 'PUT', d),
+  atalhos: () => ObjetoConta.chamar('/api/dinka02/atalhos'),
+  salvarAtalhos: (lista) => ObjetoConta.chamar('/api/dinka02/atalhos', 'PUT',
+    { atalhos: lista }),
+  notificacoes: () => ObjetoConta.chamar('/api/dinka02/notificacoes'),
+  marcarTodasLidas: () => ObjetoConta.chamar(
+    '/api/dinka02/notificacoes/marcar-todas-lidas', 'POST', {}),
+  manual: (recurso) => ObjetoConta.chamar('/api/dinka02/manual/' + recurso),
+  salvarManual: (recurso, d, id) => ObjetoConta.chamar(
+    '/api/dinka02/manual/' + recurso + (id ? '/' + id : ''),
+    id ? 'PUT' : 'POST', d),
+  excluirManual: (recurso, id) => ObjetoConta.chamar(
+    '/api/dinka02/manual/' + recurso + '/' + id, 'DELETE'),
+};
+async function aplicarMarca() {
+  try {
+    const { marca } = await ObjetoConta.marca();
+    if (!marca) return;
+    document.getElementById('marca-nome').textContent =
+      marca.sigla + ' · ' + marca.nome;
+    document.getElementById('marca-slogan').textContent = marca.slogan || '';
+    document.title = marca.nome_completo || marca.nome;
+    if (marca.cor) document.documentElement.style
+      .setProperty('--destaque', marca.cor);
+  } catch (e) { /* marca padrão da página */ }
+}
+async function atualizarCabecalhoConta() {
+  try {
+    const me = await ObjetoConta.me();
+    document.getElementById('usuario-atual').textContent = me.usuario
+      ? me.usuario.nome + ' (' + me.usuario.perfil + ')'
+      : (me.token_admin ? 'Admin (token)' : '');
+  } catch (e) { /* sem login */ }
+  try {
+    const n = await ObjetoConta.notificacoes();
+    document.getElementById('botao-notificacoes').textContent =
+      'Notificações' + (n.nao_lidas ? ' (' + n.nao_lidas + ')' : '');
+  } catch (e) { /* exige login/token */ }
+}
+function blocoManual(titulo, recurso, linhas, colunas, campos, ehManual, preencher) {
+  const formId = 'f-manual-' + recurso;
+  return '<h3>' + esc(titulo) + '</h3>' + tabela(colunas.concat([['Ações',
+    (x) => ehManual(x)
+      ? '<button class="secundario" data-editar-' + recurso + '="' + x.id +
+        '">Editar</button> <button class="secundario" data-excluir-' +
+        recurso + '="' + x.id + '">Excluir</button>'
+      : '<small>sincronizado</small>']]), linhas) +
+    '<form class="grade" id="' + formId + '"><input type="hidden" name="id">' +
+    campos + '<div><button class="acao">Salvar</button></div></form>';
+}
+function ligarManual(recurso, linhas, preencher) {
+  const form = document.getElementById('f-manual-' + recurso);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const dados = Object.fromEntries(new FormData(form).entries());
+    const id = dados.id; delete dados.id;
+    try {
+      await ObjetoConta.salvarManual(recurso, dados, id || null);
+      Mensagem.ok('Salvo.'); TELAS.manual();
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  tela().querySelectorAll('[data-editar-' + recurso + ']').forEach((b) => {
+    b.onclick = () => {
+      const linha = linhas.find((x) => String(x.id) === b.dataset['editar' +
+        recurso[0].toUpperCase() + recurso.slice(1)]);
+      if (!linha) return;
+      const valores = preencher(linha);
+      for (const [nome, valor] of Object.entries(valores))
+        if (form.elements[nome]) form.elements[nome].value = valor == null ? '' : valor;
+      form.scrollIntoView({ behavior: 'smooth' });
+    };
+  });
+  tela().querySelectorAll('[data-excluir-' + recurso + ']').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Excluir este registro manual?')) return;
+      try { await ObjetoConta.excluirManual(recurso,
+          b.dataset['excluir' + recurso[0].toUpperCase() + recurso.slice(1)]);
+        Mensagem.ok('Excluído.'); TELAS.manual();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  });
+}
+TELAS.manual = async function () {
+  let vendas, compras, categorias, contatos;
+  try {
+    [vendas, compras, categorias, contatos] = await Promise.all([
+      ObjetoConta.manual('vendas'), ObjetoConta.manual('compras'),
+      ObjetoConta.manual('categorias'), ObjetoConta.manual('contatos')]);
+  } catch (e) { precisaToken('Vendas e Compras (manual)', e); return; }
+  const opcoes = (lista) => lista.map((x) => '<option>' + x + '</option>').join('');
+  tela().innerHTML = cabecalho('Vendas, compras, categorias e contatos (manual)',
+    'CRUD manual absorvido do Dinka01, sobre as mesmas tabelas do ERP/CRM. ' +
+    'Registro sincronizado de loja aparece, mas só é editado na loja de origem. ' +
+    'Compra manual recebida soma no estoque uma única vez.') +
+    blocoManual('Vendas — total manual ' + moeda(vendas.total_manual), 'vendas',
+      vendas.vendas || [],
+      [['Cliente', (x) => '<strong>' + esc((x.dados || {}).cliente_nome || '—') + '</strong>'],
+       ['Canal', (x) => esc(x.canal)], ['Valor', (x) => moeda(x.valor)],
+       ['Estado', (x) => seloEstado(x.estado)], ['Fonte', (x) => esc(x.fonte || 'manual')]],
+      '<label>Cliente<input name="cliente_nome" required></label>' +
+      '<label>Canal<input name="canal" placeholder="whatsapp, loja própria"></label>' +
+      '<label>Valor R$<input name="valor" type="number" step="0.01" required></label>' +
+      '<label>Comissão R$<input name="comissao" type="number" step="0.01"></label>' +
+      '<label>Pagamento<input name="pagamento" placeholder="Pix, cartão, na entrega"></label>' +
+      '<label>Quantidade<input name="quantidade" type="number" min="1" value="1"></label>' +
+      '<label>Estado<select name="estado">' + opcoes(vendas.estados || []) + '</select></label>',
+      (x) => x.fonte === 'manual') +
+    blocoManual('Compras', 'compras', compras.compras || [],
+      [['Fornecedor', (x) => '<strong>' + esc(x.fornecedor) + '</strong>'],
+       ['Produto', (x) => esc((x.dados || {}).produto_nome || '—')],
+       ['Qtd', (x) => (x.dados || {}).quantidade || '—'],
+       ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],
+       ['Fonte', (x) => esc(x.fonte || 'manual')]],
+      '<label>Fornecedor<input name="fornecedor" required></label>' +
+      '<label>Produto (nome)<input name="produto_nome"></label>' +
+      '<label>ID do produto (estoque)<input name="produto_id" type="number"></label>' +
+      '<label>Quantidade<input name="quantidade" type="number" min="1" value="1"></label>' +
+      '<label>Custo unitário R$<input name="custo_unitario" type="number" step="0.01"></label>' +
+      '<label>Valor total R$<input name="valor" type="number" step="0.01"></label>' +
+      '<label>Previsão<input name="prevista_em" type="date"></label>' +
+      '<label>Estado<select name="estado">' + opcoes(compras.estados || []) + '</select></label>',
+      (x) => x.fonte === 'manual') +
+    blocoManual('Categorias', 'categorias', categorias.categorias || [],
+      [['Categoria', (x) => '<strong>' + esc(x.nome) + '</strong>'],
+       ['Departamento', (x) => esc(x.departamento || '—')],
+       ['Fonte', (x) => esc(x.fonte)], ['Ativa', (x) => x.ativo ? 'sim' : 'não']],
+      '<label>Nome<input name="nome" required></label>' +
+      '<label>Departamento<input name="departamento"></label>' +
+      '<label>Categoria pai<input name="pai"></label>' +
+      '<label>Cor<input name="cor" type="color" value="#ffb020"></label>',
+      (x) => x.fonte === 'manual') +
+    blocoManual('Contatos (CRM/Inbox)', 'contatos', contatos.contatos || [],
+      [['Nome', (x) => '<strong>' + esc(x.nome) + '</strong>'],
+       ['Telefone', (x) => esc(x.telefone || '—')],
+       ['E-mail', (x) => esc(x.email || '—')],
+       ['Tipo', (x) => esc((x.dados || {}).tipo || '—')],
+       ['Origem', (x) => esc(x.origem || x.canal)]],
+      '<label>Nome<input name="nome" required></label>' +
+      '<label>Telefone/WhatsApp<input name="telefone"></label>' +
+      '<label>E-mail<input name="email" type="email"></label>' +
+      '<label>Empresa<input name="empresa"></label>' +
+      '<label>Tipo<select name="tipo"><option>Cliente</option><option>Lead</option>' +
+      '<option>Fornecedor</option></select></label>' +
+      '<label>Cidade/UF<input name="cidade"></label>' +
+      '<label>Tags<input name="tags" placeholder="separadas por vírgula"></label>',
+      (x) => x.origem === 'manual');
+  ligarManual('vendas', vendas.vendas || [], (x) => ({ id: x.id,
+    cliente_nome: (x.dados || {}).cliente_nome, canal: x.canal, valor: x.valor,
+    comissao: x.comissao, pagamento: (x.dados || {}).pagamento,
+    quantidade: (x.dados || {}).quantidade, estado: x.estado }));
+  ligarManual('compras', compras.compras || [], (x) => ({ id: x.id,
+    fornecedor: x.fornecedor, produto_nome: (x.dados || {}).produto_nome,
+    produto_id: (x.dados || {}).produto_id,
+    quantidade: (x.dados || {}).quantidade,
+    custo_unitario: (x.dados || {}).custo_unitario, valor: x.valor,
+    prevista_em: String(x.prevista_em || '').slice(0, 10), estado: x.estado }));
+  ligarManual('categorias', categorias.categorias || [], (x) => ({ id: x.id,
+    nome: x.nome, departamento: x.departamento, pai: (x.dados || {}).pai,
+    cor: (x.dados || {}).cor || '#ffb020' }));
+  ligarManual('contatos', contatos.contatos || [], (x) => ({ id: x.id,
+    nome: x.nome, telefone: x.telefone, email: x.email,
+    empresa: (x.dados || {}).empresa, tipo: (x.dados || {}).tipo || 'Cliente',
+    cidade: (x.dados || {}).cidade, tags: (x.dados || {}).tags }));
+};
+TELAS.configuracoes = async function () {
+  let me = { usuario: null, token_admin: false }, marca = {}, usuarios = [],
+    atalhos = [], telas = [], notificacoes = [];
+  try { marca = (await ObjetoConta.marca()).marca || {}; } catch (e) { /* padrão */ }
+  try { me = await ObjetoConta.me(); } catch (e) { /* sem login */ }
+  const logado = me.usuario || me.token_admin;
+  if (logado) {
+    try { usuarios = (await ObjetoConta.usuarios()).usuarios || []; } catch (e) { /* só admin */ }
+    try { const a = await ObjetoConta.atalhos(); atalhos = a.atalhos || []; telas = a.telas || []; } catch (e) { /* */ }
+    try { notificacoes = (await ObjetoConta.notificacoes()).notificacoes || []; } catch (e) { /* */ }
+  }
+  tela().innerHTML = cabecalho('Marca, usuários, atalhos e notificações',
+    'Absorvido do Dinka01: identidade visual, login com usuários/perfis, ' +
+    'atalhos do menu e notificações. Não existe senha padrão: o primeiro ' +
+    'usuário nasce com o token Admin (letra A, tela Admin) e a senha que você definir aqui.') +
+    '<h3>Acesso</h3>' + (me.usuario
+      ? '<p>Logado como <strong>' + esc(me.usuario.nome) + '</strong> (' +
+        esc(me.usuario.email) + ', ' + esc(me.usuario.perfil) + ') ' +
+        '<button class="secundario" id="sair">Sair</button></p>' +
+        '<form class="grade" id="f-trocar-senha">' +
+        '<label>Senha atual<input name="senha_atual" type="password" required></label>' +
+        '<label>Nova senha (mín. 8)<input name="nova_senha" type="password" required></label>' +
+        '<div><button class="acao">Trocar minha senha</button></div></form>'
+      : '<form class="grade" id="f-login">' +
+        '<label>E-mail<input name="email" type="email" required></label>' +
+        '<label>Senha<input name="senha" type="password" required></label>' +
+        '<div><button class="acao">Entrar</button></div></form>' +
+        '<p><small>Primeiro acesso ou esqueceu a senha? Com o token Admin ' +
+        'colado na tela Admin, defina a senha abaixo (cria o primeiro ' +
+        'administrador se ainda não existir).</small></p>' +
+        '<form class="grade" id="f-redefinir">' +
+        '<label>Nome (só no primeiro acesso)<input name="nome"></label>' +
+        '<label>E-mail<input name="email" type="email" required></label>' +
+        '<label>Nova senha (mín. 8)<input name="nova_senha" type="password" required></label>' +
+        '<div><button class="acao">Definir senha com token Admin</button></div></form>') +
+    '<h3>Usuários e perfis</h3>' +
+    (usuarios.length ? tabela([
+      ['Nome', (u) => '<strong>' + esc(u.nome) + '</strong>'],
+      ['E-mail', (u) => esc(u.email)], ['Perfil', (u) => esc(u.perfil)],
+      ['Ativo', (u) => u.ativo ? 'sim' : 'não'],
+      ['Ações', (u) => '<button class="secundario" data-excluir-usuario="' +
+        u.id + '">Excluir</button>']], usuarios)
+      : '<p class="explica">Nenhum usuário ainda (ou falta login/token Admin).</p>') +
+    '<form class="grade" id="f-usuario">' +
+    '<label>Nome<input name="nome" required></label>' +
+    '<label>E-mail<input name="email" type="email" required></label>' +
+    '<label>Senha (mín. 8)<input name="senha" type="password" required></label>' +
+    '<label>Perfil<select name="perfil"><option value="usuario">Usuário</option>' +
+    '<option value="admin">Administrador</option></select></label>' +
+    '<div><button class="acao">Criar usuário</button></div></form>' +
+    '<h3>Marca / identidade visual</h3><form class="grade" id="f-marca">' +
+    '<label>Nome curto<input name="nome" value="' + esc(marca.nome || '') + '" required></label>' +
+    '<label>Sigla<input name="sigla" value="' + esc(marca.sigla || '') + '"></label>' +
+    '<label>Nome completo<input name="nome_completo" value="' + esc(marca.nome_completo || '') + '"></label>' +
+    '<label class="largo">Slogan<input name="slogan" value="' + esc(marca.slogan || '') + '"></label>' +
+    '<label>Cor principal<input name="cor" type="color" value="' + esc(marca.cor || '#ffb020') + '"></label>' +
+    '<label>Cor escura<input name="cor_escura" type="color" value="' + esc(marca.cor_escura || '#b97a00') + '"></label>' +
+    '<div><button class="acao">Salvar marca</button></div></form>' +
+    '<h3>Meus atalhos</h3><p class="explica">Telas que aparecem no topo do menu.</p>' +
+    '<form class="grade" id="f-atalhos">' +
+    (telas.length ? telas.map((t) => '<label><input type="checkbox" name="atalho" ' +
+      'value="' + esc(t) + '" style="width:auto"' +
+      (atalhos.includes(t) ? ' checked' : '') + '> ' + esc(t) + '</label>').join('')
+      : '<p>Faça login ou cole o token Admin para escolher atalhos.</p>') +
+    '<div><button class="acao">Salvar atalhos</button></div></form>' +
+    '<h3>Notificações</h3><p><button class="secundario" id="marcar-lidas">' +
+    'Marcar todas como lidas</button></p>' +
+    tabela([['Texto', (n) => esc(n.texto)],
+      ['Quando', (n) => esc(String(n.criado_em || '').slice(0, 19).replace('T', ' '))],
+      ['Lida', (n) => n.lida ? 'sim' : 'não']], notificacoes);
+  const ligar = (id, fn) => { const f = document.getElementById(id);
+    if (f) ligarFormulario(id, fn); };
+  ligar('f-login', async (d) => { const r = await ObjetoConta.login(d);
+    Mensagem.ok('Bem-vindo, ' + r.usuario.nome + '.');
+    atualizarCabecalhoConta(); TELAS.configuracoes(); });
+  ligar('f-redefinir', async (d) => { const r = await ObjetoConta.redefinirSenha(d);
+    Mensagem.ok(r.mensagem); TELAS.configuracoes(); });
+  ligar('f-trocar-senha', async (d) => { await ObjetoConta.trocarSenha(d);
+    Mensagem.ok('Senha alterada.'); });
+  ligar('f-usuario', async (d) => { await ObjetoConta.salvarUsuario(d);
+    Mensagem.ok('Usuário criado.'); TELAS.configuracoes(); });
+  ligar('f-marca', async (d) => { await ObjetoConta.salvarMarca(d);
+    Mensagem.ok('Marca salva.'); aplicarMarca(); });
+  const fAtalhos = document.getElementById('f-atalhos');
+  if (fAtalhos) fAtalhos.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const lista = [...fAtalhos.querySelectorAll('input[name=atalho]:checked')]
+      .map((i) => i.value);
+    try { await ObjetoConta.salvarAtalhos(lista);
+      Mensagem.ok('Atalhos salvos.'); desenharAtalhos(lista);
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  const sair = document.getElementById('sair');
+  if (sair) sair.onclick = async () => { await ObjetoConta.logout();
+    Mensagem.ok('Sessão encerrada.'); atualizarCabecalhoConta();
+    TELAS.configuracoes(); };
+  const marcar = document.getElementById('marcar-lidas');
+  if (marcar) marcar.onclick = async () => {
+    try { await ObjetoConta.marcarTodasLidas(); atualizarCabecalhoConta();
+      TELAS.configuracoes(); } catch (e) { Mensagem.erro(e.message); } };
+  tela().querySelectorAll('[data-excluir-usuario]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Excluir este usuário? O acesso dele é removido.')) return;
+      try { await ObjetoConta.excluirUsuario(b.dataset.excluirUsuario);
+        Mensagem.ok('Usuário excluído.'); TELAS.configuracoes();
+      } catch (e) { Mensagem.erro(e.message); } };
+  });
+};
+function desenharAtalhos(lista) {
+  const rotulos = Object.fromEntries(MENU);
+  const caixa = document.getElementById('atalhos-menu');
+  if (!caixa) return;
+  caixa.innerHTML = (lista || []).filter((id) => rotulos[id]).map((id) =>
+    '<button data-atalho="' + esc(id) + '">★ ' + esc(rotulos[id]) + '</button>').join('');
+  caixa.querySelectorAll('[data-atalho]').forEach((b) => {
+    b.onclick = () => abrir(b.dataset.atalho); });
+}
+
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
   ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
-  ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];
+  ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
+  ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');
-menu.innerHTML = MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');
+menu.innerHTML = '<div id="atalhos-menu"></div>' +
+  MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');
 async function abrir(id) {
   menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));
   try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }
@@ -1126,6 +1430,10 @@ menu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset
 fetch('/api/versao').then((r) => r.json()).then((d) => {
   if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;
 }).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });
+document.getElementById('botao-notificacoes').onclick = () => abrir('configuracoes');
+aplicarMarca(); atualizarCabecalhoConta();
+ObjetoConta.atalhos().then((a) => desenharAtalhos(a.atalhos))
+  .catch(() => desenharAtalhos(['dashboard', 'produtos', 'orquestrador', 'inbox']));
 abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
 </script>
 </body>

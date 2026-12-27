@@ -22,6 +22,8 @@ const worker =
   embutir('neon.cjs', '__neon', '{ sqlNeon }') +
   embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
   embutir('nucleo.cjs', '__nucleo', '{ criarApi }') +
+  embutir('generica.cjs', '__generica', '{ criarApiGenerica }') +
+  embutir('objetos.cjs', '__objetos', '{ objetos }') +
   embutir('orquestrador.cjs', '__orq',
     '{ REGRAS_CANAL, ESTADOS_PUBLICACAO, TRANSICOES, podeTransitar, transitar, adaptar, validarContencao, montarFila }') +
   embutir('sincronizar.cjs', '__sinc', '{ mapearProdutoMotos, PRODUTOS_LOGZZ_VERIFICADOS }') +
@@ -30,27 +32,32 @@ const worker =
   embutir('calendario.cjs', '__calendario', '{ criarCalendario }') +
   embutir('erp.cjs', '__erp', '{ criarErp }') +
   embutir('gestao.cjs', '__gestao', '{ criarGestao }') +
+  embutir('conta.cjs', '__conta', '{ criarConta }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
-  'const __api = __nucleo.criarApi(__config);\n' +
+  'const __api = __generica.criarApiGenerica(Object.assign({}, __config, { objetos: __objetos.objetos }), { criarApi: __nucleo.criarApi, criarConfigurar: __configurar.criarConfigurar, lojaSql: __configurar.lojaSql, sqlNeon: __neon.sqlNeon });\n' +
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });\n' +
   'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc, catalogo: __catalogo });\n' +
   'const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });\n' +
   'const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });\n' +
   'const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });\n' +
   'const __gestaoApi = __gestao.criarGestao({ sql: __neon.sqlNeon });\n' +
+  'const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
   '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +
   '  r = await __calApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __erpApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __gestaoApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __contaApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +
   "  return new Response(__pagina, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });\n" +
   '} };\n';
 
+if (worker.includes('module.exports'))
+  throw new Error('worker gerado com module.exports (export sem guarda typeof module)');
 fs.writeFileSync(path.join(raiz, 'worker.js'), worker);
 console.log('worker.js gerado (' + worker.length + ' bytes), versão ' + CONFIG.versao);

@@ -1,4 +1,4 @@
-// dinka02 Worker 0.5.1 — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.
+// dinka02 Worker 0.6.0 — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.
 const __neon = (() => {
 // Cliente Neon Postgres via endpoint SQL HTTP — sem dependências.
 // Mesmo código no Node local e no Cloudflare Worker.
@@ -43,7 +43,10 @@ const __configurar = (() => {
 //   POST /api/configurar/aplicar  -> grava DATABASE_URL/ADMIN_TOKEN como
 //                                    secrets do Worker via API Cloudflare
 //
-// Acesso: exige token Admin quando ADMIN_TOKEN existe no servidor ou já
+// Acesso: o GET devolve SÓ o estado (configurada/não, catálogo público
+// A–F) e por isso abre sem token — a tela mostra o que já está salvo em
+// vez de pedir tudo de novo (27/12/2026). Valor nunca sai. Salvar e
+// Aplicar exigem token Admin quando ADMIN_TOKEN existe no servidor ou já
 // foi salvo na configurar. Sem nenhum token ainda (primeira vez), entra
 // em modo inicial: permite salvar as primeiras chaves e depois trava.
 'use strict';
@@ -162,14 +165,21 @@ function criarConfigurar(opcoes) {
     return saida;
   }
 
-  async function exigirAcesso(req, env) {
+  async function estadoAcesso(req, env) {
     const guardados = await valores(env).catch(() => ({}));
     const token = env.ADMIN_TOKEN || guardados.ADMIN_TOKEN;
-    if (!token) return 'inicial'; // primeira vez: ainda sem token, libera e depois trava
     const cab = req.headers.get('x-admin-token') ||
       (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    if (cab !== token) throw erro(401, 'Token Admin ausente ou inválido');
-    return 'admin';
+    if (!token) return { modo: 'inicial', tokenExiste: false, tokenValido: false };
+    const tokenValido = cab !== '' && cab === token;
+    return { modo: tokenValido ? 'admin' : 'estado', tokenExiste: true, tokenValido };
+  }
+
+  async function exigirAcesso(req, env) {
+    const acesso = await estadoAcesso(req, env);
+    if (acesso.modo === 'estado')
+      throw erro(401, 'Token Admin ausente ou inválido — o estado das chaves já está na tela; o token só é preciso para salvar ou aplicar');
+    return acesso.modo;
   }
 
   async function aplicar(env) {
@@ -201,14 +211,19 @@ function criarConfigurar(opcoes) {
     if (!caminho.startsWith('/api/configurar')) return null;
     try {
       if (req.method === 'OPTIONS') return json(204, {});
-      const modo = await exigirAcesso(req, env);
       if (req.method === 'GET' && caminho === '/api/configurar') {
+        // Só estado, sem valor: seguro abrir sem token (modo 'estado').
+        const acesso = await estadoAcesso(req, env);
         const bruto = await loja.listar(env);
-        return json(200, { modo, worker: workerNome, chaves: catalogo.map((c) => ({
+        return json(200, { modo: acesso.modo, tokenExiste: acesso.tokenExiste,
+          tokenValido: acesso.tokenValido,
+          exigeTokenParaSalvar: acesso.tokenExiste && !acesso.tokenValido,
+          worker: workerNome, chaves: catalogo.map((c) => ({
           letra: c.letra, nome: c.nome, rotulo: c.rotulo, ondePegar: c.ondePegar,
           link: c.link, segredo: c.segredo, configurada: Boolean(bruto.get(c.nome)),
         })) });
       }
+      await exigirAcesso(req, env);
       if (req.method === 'POST' && caminho === '/api/configurar') {
         const corpo = await req.json().catch(() => ({}));
         const def = catalogo.find((c) => c.nome === corpo.nome);
@@ -230,7 +245,7 @@ function criarConfigurar(opcoes) {
     }
   }
 
-  return { tratar, aplicar, valores, CATALOGO: catalogo };
+  return { tratar, aplicar, valores, estadoAcesso, CATALOGO: catalogo };
 }
 
 
@@ -423,7 +438,7 @@ function criarApi(config) {
           try { await sql(env, 'select 1 as ok', []); banco = 'neon conectado'; }
           catch (e) { banco = 'erro: ' + e.message; }
         }
-        return json(200, { ok: true, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
+        return json(200, { ok: true, servico: SERVICO, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
       }
 
       const mDados = caminho.match(/^\/api\/dados\/([a-z_][a-z0-9_]*)$/);
@@ -469,6 +484,7 @@ function criarApi(config) {
   }
 
   async function sql(env, query, params) {
+    if (config.sqlImpl) return config.sqlImpl(env, query, params);
     if (!env.DATABASE_URL) throw Object.assign(new Error('DATABASE_URL não configurada no servidor'), { status: 503 });
     const u = new URL(env.DATABASE_URL);
     const r = await fetch('https://' + u.host + '/sql', {
@@ -491,6 +507,324 @@ function criarApi(config) {
 
 
 return { criarApi };
+})();
+const __generica = (() => {
+// API genérica reutilizável — núcleo comum de todos os projetos.
+// Um lugar só: health, versão, dados, configurar A–F e OBJETOS com
+// métodos próprios (padrão Visual FoxPro/dBASE do Renato: cada objeto
+// tem seus métodos e chama a API por eles, sem rota solta por tela).
+// Mesmo código no Node local e no Cloudflare Worker, sem dependências;
+// banco Neon Postgres via endpoint SQL HTTP (api/neon.cjs).
+//
+// Uso:
+//   const { criarApiGenerica } = require('./generica.cjs');
+//   const api = criarApiGenerica({
+//     servico: 'logzz02', versao: '0.2.0',
+//     tabelas: ['produtos','vendas'], publicas: ['produtos'],
+//     objetos: {
+//       Produtos: {
+//         listar: { publico: true, descricao: 'Produtos ativos',
+//           executar: async ({ sql, args }) =>
+//             sql('select * from produtos where ativo limit $1',
+//                 [Number(args.limite) || 100]) },
+//       },
+//       Vendas: {
+//         resumo: async ({ sql }) =>   // função solta = só Admin
+//           (await sql('select count(*)::int as total from vendas', []))[0],
+//       },
+//     },
+//   });
+//   // local: servidor.cjs (criarServidor) | nuvem: montarWorker()
+//
+// Rotas:
+//   GET  /api/health                 -> { ok, servico, versao, database }
+//   GET  /api/versao                 -> { servico, versao }
+//   GET|POST /api/dados/:tabela      -> leitura pública só de `publicas`;
+//                                       escrita só com token Admin
+//   GET  /api/configurar             -> só estado A–F, sem valor (abre
+//                                       sem token; ver configurar.cjs)
+//   POST /api/configurar[/aplicar]   -> salvar/aplicar: token Admin
+//   GET  /api/objetos                -> registro: objetos e métodos
+//   GET|POST /api/objeto/:nome/:metodo
+//        -> chama o método do objeto; corpo JSON (ou query no GET) são
+//           os argumentos; método `publico:true` abre, o resto exige
+//           token Admin. Resposta: { ok:true, objeto, metodo, resultado }
+//           (método pode devolver Response pronta, que passa direto).
+//
+// Contexto do método: { env, req, args, admin, sql(query, params) }.
+// Segredos só do ambiente/secret: DATABASE_URL e ADMIN_TOKEN. Nunca no
+// código, nunca no chat, nunca devolvidos numa resposta.
+'use strict';
+
+function dependenciasPadrao() {
+  // No Worker os módulos vêm embutidos e são passados em `deps`;
+  // no Node local o require resolve os irmãos desta pasta.
+  if (typeof require !== 'function') return {};
+  try { return {
+    criarApi: require('./nucleo.cjs').criarApi,
+    criarConfigurar: require('./configurar.cjs').criarConfigurar,
+    lojaSql: require('./configurar.cjs').lojaSql,
+    sqlNeon: require('./neon.cjs').sqlNeon,
+  }; } catch { return {}; } // Worker embutido: deps vêm de fora
+}
+
+function criarApiGenerica(config, deps) {
+  const d = Object.assign({}, dependenciasPadrao(), deps || {});
+  if (!d.criarApi || !d.criarConfigurar || !d.lojaSql || !d.sqlNeon)
+    throw new Error('api/generica.cjs: dependências do framework não ' +
+      'carregadas (nucleo/configurar/neon) — no Worker passe deps');
+  const sql = config.sqlImpl || d.sqlNeon;
+  const nucleo = d.criarApi(Object.assign({}, config, { sqlImpl: sql }));
+  const configurar = d.criarConfigurar({
+    loja: config.lojaConfigurar || d.lojaSql(sql),
+    workerNome: config.workerNome || config.servico,
+    catalogo: config.catalogo,
+    fetchImpl: config.fetchImpl,
+  });
+
+  // Registro de objetos: nome -> { metodo -> função | {publico, executar} }
+  const NOMES = /^[A-Za-z][A-Za-z0-9_]*$/;
+  const objetos = new Map();
+  for (const [nome, metodos] of Object.entries(config.objetos || {})) {
+    if (!NOMES.test(nome)) throw new Error('Nome de objeto inválido: ' + nome);
+    const mapa = new Map();
+    for (const [metodo, def] of Object.entries(metodos || {})) {
+      if (!NOMES.test(metodo))
+        throw new Error('Nome de método inválido: ' + nome + '.' + metodo);
+      const normal = typeof def === 'function'
+        ? { publico: false, descricao: '', executar: def } : def;
+      if (!normal || typeof normal.executar !== 'function')
+        throw new Error('Método sem executar: ' + nome + '.' + metodo);
+      mapa.set(metodo, { publico: Boolean(normal.publico),
+        descricao: normal.descricao || '', executar: normal.executar });
+    }
+    objetos.set(nome, mapa);
+  }
+
+  function json(status, corpo) {
+    return new Response(JSON.stringify(corpo), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS' },
+    });
+  }
+  const erro = (status, msg) => Object.assign(new Error(msg), { status });
+
+  function registro() {
+    return [...objetos.entries()].map(([nome, metodos]) => ({
+      nome,
+      metodos: [...metodos.entries()].map(([metodo, def]) => ({
+        nome: metodo, publico: def.publico, descricao: def.descricao,
+        rota: '/api/objeto/' + nome + '/' + metodo,
+      })),
+    }));
+  }
+
+  async function chamarObjeto(req, env, nome, metodo) {
+    const metodos = objetos.get(nome);
+    if (!metodos) throw erro(404, 'Objeto não encontrado: ' + nome +
+      '. Objetos: ' + ([...objetos.keys()].join(', ') || '(nenhum)'));
+    const def = metodos.get(metodo);
+    if (!def) throw erro(404, 'Método não encontrado: ' + nome + '.' + metodo +
+      '. Métodos: ' + [...metodos.keys()].join(', '));
+    const acesso = await configurar.estadoAcesso(req, env)
+      .catch(() => ({ modo: 'estado', tokenExiste: true, tokenValido: false }));
+    const admin = acesso.tokenValido;
+    if (!def.publico && !admin) {
+      if (!acesso.tokenExiste)
+        throw erro(503, nome + '.' + metodo + ' exige token Admin, mas ' +
+          'nenhum ADMIN_TOKEN foi configurado ainda (letra A)');
+      throw erro(401, 'Token Admin ausente ou inválido para ' +
+        nome + '.' + metodo);
+    }
+    let args = {};
+    if (req.method === 'GET') {
+      args = Object.fromEntries(new URL(req.url).searchParams.entries());
+    } else {
+      const corpo = await req.json().catch(() => ({}));
+      args = (corpo && typeof corpo === 'object' && !Array.isArray(corpo))
+        ? (corpo.args && typeof corpo.args === 'object' ? corpo.args : corpo)
+        : {};
+    }
+    const resultado = await def.executar({
+      env, req, args, admin,
+      sql: (query, params) => sql(env, query, params || []),
+    });
+    if (resultado instanceof Response) return resultado;
+    return json(200, { ok: true, objeto: nome, metodo,
+      resultado: resultado === undefined ? null : resultado });
+  }
+
+  async function tratar(req, env) {
+    const caminho = new URL(req.url).pathname.replace(/\/+$/, '') || '/';
+    try {
+      if (req.method === 'OPTIONS' && caminho.startsWith('/api/'))
+        return json(204, {});
+      const rCfg = await configurar.tratar(req, env);
+      if (rCfg) return rCfg;
+      if (caminho === '/api/objetos' && req.method === 'GET')
+        return json(200, { servico: config.servico || 'api',
+          versao: config.versao || '0.1.0', objetos: registro() });
+      const m = caminho.match(
+        /^\/api\/objeto\/([A-Za-z][A-Za-z0-9_]*)\/([A-Za-z][A-Za-z0-9_]*)$/);
+      if (m) {
+        if (!['GET', 'POST'].includes(req.method))
+          return json(405, { erro: 'Use GET ou POST em /api/objeto/:nome/:metodo' });
+        return await chamarObjeto(req, env, m[1], m[2]);
+      }
+      if (caminho.startsWith('/api/objeto'))
+        return json(404, { erro: 'Rota de objeto inválida: ' + caminho +
+          ' — use /api/objeto/:nome/:metodo (registro em /api/objetos)' });
+      return nucleo.tratar(req, env); // health, versão, dados, invoke
+    } catch (e) {
+      return json(e.status || 500, { erro: e.message || 'Erro interno' });
+    }
+  }
+
+  return { tratar, registro, configurar, nucleo };
+}
+
+// Site + API no mesmo endereço (padrão nomeNN, sem Worker -api separado):
+// páginas embutidas por rota, /api/* na API genérica e, opcionalmente,
+// páginas não embutidas buscadas numa base de reserva (GitHub Pages).
+// config.paginas: { index:'<html>', admin:'<html>', vendas:'<html>' }
+// config.rotas:   { '/': 'index', '/vendas': 'vendas', ... }
+// config.paginaReservaBase: 'https://...github.io/projeto' (opcional)
+function criarManipuladorSite(config, deps) {
+  const api = criarApiGenerica(config, deps);
+  const paginas = config.paginas || {};
+  const rotas = config.rotas || {};
+  return async function tratar(req, env) {
+    const caminho = new URL(req.url).pathname;
+    if (caminho.startsWith('/api/')) return api.tratar(req, env);
+    const chave = rotas[caminho] ||
+      (caminho.startsWith('/admin') ? 'admin' : null) ||
+      (caminho === '/' || caminho === '/index.html' ? 'index' : null);
+    const html = chave ? paginas[chave] : null;
+    if (html && (req.method === 'GET' || req.method === 'HEAD'))
+      return new Response(req.method === 'HEAD' ? null : html, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache' } });
+    if (config.paginaReservaBase && req.method === 'GET' &&
+        /\.(html|css|js|png|jpg|jpeg|svg|ico)$/.test(caminho)) {
+      const r = await fetch(config.paginaReservaBase + caminho)
+        .catch(() => null);
+      if (r && r.ok) return new Response(r.body, { status: 200, headers: {
+        'Content-Type': r.headers.get('Content-Type') ||
+          'text/html; charset=utf-8', 'Cache-Control': 'no-cache' } });
+    }
+    return new Response('Não encontrado: ' + caminho + '\n' +
+      (config.servico || 'site') + (config.urlSite ? ': ' + config.urlSite : ''),
+      { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  };
+}
+
+
+return { criarApiGenerica };
+})();
+const __objetos = (() => {
+// Objetos do Dinka02 na API genérica do framework-renato: cada objeto
+// tem seus métodos próprios, chamados por /api/objeto/:nome/:metodo
+// (registro em /api/objetos). Método recebe { sql, args, env, admin }.
+// Funções autossuficientes (só o contexto) porque o gerar-worker as
+// embute no Worker pelo código-fonte. As rotas próprias existentes
+// (/api/resumo, /api/publicacoes/*, /api/dinka02/*, /api/inbox/*)
+// continuam como estão; estes métodos são a porta padrão VFP sobre
+// as mesmas tabelas, sem dado pessoal (clientes fica fora).
+'use strict';
+
+const objetos = {
+  Lojas: {
+    listar: {
+      publico: true,
+      descricao: 'Lojas do orquestrador (Motos03, Kaiross01, Logzz02, InvistaTop01)',
+      executar: async ({ sql, args }) => sql(
+        'select * from lojas order by id limit $1',
+        [Math.min(Math.max(Number(args.limite) || 100, 1), 1000)]),
+    },
+  },
+  Canais: {
+    listar: {
+      publico: true,
+      descricao: 'Canais (redes Casa Prática, marketplaces e sites) e seu estado',
+      executar: async ({ sql, args }) => sql(
+        'select * from canais order by id limit $1',
+        [Math.min(Math.max(Number(args.limite) || 200, 1), 1000)]),
+    },
+  },
+  Produtos: {
+    listar: {
+      publico: true,
+      descricao: 'Produtos sincronizados das lojas (filtro opcional: fonte)',
+      executar: async ({ sql, args }) => (args.fonte
+        ? sql('select * from produtos where fonte = $1 order by id limit $2',
+            [String(args.fonte),
+             Math.min(Math.max(Number(args.limite) || 500, 1), 5000)])
+        : sql('select * from produtos order by id limit $1',
+            [Math.min(Math.max(Number(args.limite) || 500, 1), 5000)])),
+    },
+    resumo: {
+      publico: false,
+      descricao: 'Produtos por fonte: total e ativos (só Admin)',
+      executar: async ({ sql }) => sql(
+        'select fonte, count(*)::int as total,' +
+        ' count(*) filter (where ativo)::int as ativos' +
+        ' from produtos group by fonte order by fonte', []),
+    },
+  },
+  Categorias: {
+    listar: {
+      publico: true,
+      descricao: 'Categorias sincronizadas das lojas',
+      executar: async ({ sql, args }) => sql(
+        'select * from categorias order by id limit $1',
+        [Math.min(Math.max(Number(args.limite) || 500, 1), 5000)]),
+    },
+  },
+  Resumo: {
+    dashboard: {
+      publico: false,
+      descricao: 'Contagens do Dashboard: lojas, canais, produtos, publicações, CRM/ERP (só Admin; mesmo cálculo de /api/resumo)',
+      executar: async ({ sql }) => (await sql(`
+          select
+            (select count(*) from lojas) as lojas,
+            (select count(*) from canais) as canais,
+            (select count(*) from canais where estado = 'vinculado') as canais_vinculados,
+            (select count(*) from produtos where ativo) as produtos_ativos,
+            (select count(*) from publicacoes where estado = 'aguardando_aprovacao') as aguardando_aprovacao,
+            (select count(*) from publicacao_canais where estado = 'preparada_sem_postar') as pacotes_preparados,
+            (select count(*) from clientes) as clientes,
+            (select count(*) from pedidos where estado not in ('entregue','cancelado')) as pedidos_abertos,
+            (select coalesce(sum(valor),0) from contas where tipo='receber' and estado='aberta') as a_receber,
+            (select coalesce(sum(valor),0) from contas where tipo='pagar' and estado='aberta') as a_pagar`,
+        []))[0] || {},
+    },
+  },
+  Publicacoes: {
+    listar: {
+      publico: false,
+      descricao: 'Publicações do orquestrador (filtro opcional: estado; só Admin, nada posta por aqui)',
+      executar: async ({ sql, args }) => (args.estado
+        ? sql('select * from publicacoes where estado = $1 order by id desc limit $2',
+            [String(args.estado),
+             Math.min(Math.max(Number(args.limite) || 100, 1), 1000)])
+        : sql('select * from publicacoes order by id desc limit $1',
+            [Math.min(Math.max(Number(args.limite) || 100, 1), 1000)])),
+    },
+    fila: {
+      publico: false,
+      descricao: 'Pacotes preparados por canal, sem postar (só Admin)',
+      executar: async ({ sql, args }) => sql(
+        'select * from publicacao_canais order by id desc limit $1',
+        [Math.min(Math.max(Number(args.limite) || 100, 1), 1000)]),
+    },
+  },
+};
+
+
+return { objetos };
 })();
 const __orq = (() => {
 // Orquestrador de Publicações do Dinka02 — lógica pura, sem dependências.
@@ -4161,8 +4495,982 @@ function criarGestao(deps) {
 
 return { criarGestao };
 })();
+const __conta = (() => {
+// Dinka02 — absorção final do Dinka01 (antes Nexo), 27/12/2026:
+// usuários/perfis/sessões com login seguro (PBKDF2-SHA256 via WebCrypto,
+// igual Node e Worker; cookie HttpOnly, token de sessão só como hash),
+// marca/settings personalizáveis, atalhos por usuário, notificações e
+// CRUD MANUAL de vendas/compras/categorias/contatos sobre as tabelas que
+// o Dinka02 já tem (pedidos/compras/categorias/inbox_contatos, fonte
+// 'manual' — registro sincronizado de loja não é editado/apagado aqui).
+// Sem senha padrão e sem senha no código: o primeiro usuário nasce com o
+// token Admin existente (letra A) e a senha que o Renato definir na tela.
+// Nenhuma resposta devolve hash de senha nem token de sessão.
+'use strict';
+
+const SQL_CONTA = `
+create table if not exists usuarios (
+  id bigint generated always as identity primary key,
+  nome text not null,
+  email text not null unique,
+  senha_hash text not null,
+  perfil text not null default 'usuario' check (perfil in ('admin','usuario')),
+  ativo boolean not null default true,
+  precisa_trocar boolean not null default false,
+  dados jsonb not null default '{}'::jsonb,
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now()
+);
+create table if not exists sessoes (
+  id bigint generated always as identity primary key,
+  token_hash text not null unique,
+  usuario_id bigint not null references usuarios(id) on delete cascade,
+  expira_em bigint not null,
+  criado_em timestamptz default now()
+);
+create index if not exists sessoes_usuario_idx on sessoes (usuario_id);
+create table if not exists preferencias (
+  chave text primary key,
+  valor jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz default now()
+);
+create table if not exists notificacoes (
+  id bigint generated always as identity primary key,
+  texto text not null,
+  icone text not null default 'sino',
+  lida boolean not null default false,
+  usuario_id bigint references usuarios(id) on delete cascade,
+  dados jsonb not null default '{}'::jsonb,
+  criado_em timestamptz default now()
+);
+create index if not exists notificacoes_lida_idx on notificacoes (lida, id desc);
+create table if not exists auditoria (
+  id bigint generated always as identity primary key,
+  acao text not null,
+  detalhe text not null default '',
+  ator text not null default 'Admin',
+  dados jsonb not null default '{}'::jsonb,
+  criado_em timestamptz default now()
+);
+`;
+
+const COOKIE = 'dinka02_session';
+const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
+const TELAS = ['dashboard', 'lojas', 'marketplaces', 'produtos', 'crm',
+  'erp', 'financeiro', 'importacoes', 'assistente', 'auditoria',
+  'orquestrador', 'calendario', 'canais', 'inbox', 'manual',
+  'configuracoes', 'admin'];
+const ATALHOS_PADRAO = ['dashboard', 'produtos', 'orquestrador', 'inbox'];
+const MARCA_PADRAO = { nome: 'Dinka02', nome_completo: 'Dinka02 — orquestração',
+  slogan: 'Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.',
+  sigla: 'D2', cor: '#ffb020', cor_escura: '#b97a00' };
+const ESTADOS_VENDA = ['novo', 'confirmado', 'preparacao', 'enviado',
+  'entregue', 'cancelado'];
+const ESTADOS_COMPRA = ['rascunho', 'pedida', 'aguardando', 'transito',
+  'parcial', 'recebida', 'cancelada'];
+const CHAVES_SETTINGS = ['marca', 'geral', 'notificacoes'];
+
+// ---------- lógica pura (testável sem banco) ----------
+function texto(v, max) {
+  return String(v == null ? '' : v).trim().slice(0, max || 200);
+}
+function numero(v) {
+  const n = Number(String(v == null ? '' : v).replace(',', '.'));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+function emailValido(e) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || ''));
+}
+function corValida(c, padrao) {
+  return /^#[0-9a-fA-F]{6}$/.test(String(c || '')) ? String(c) : padrao;
+}
+function validarMarca(d) {
+  d = d || {};
+  const nome = texto(d.nome || d.name, 60);
+  if (!nome) throw Object.assign(
+    new Error('Informe o nome curto da marca'), { status: 400 });
+  return {
+    nome,
+    nome_completo: texto(d.nome_completo || d.fullName, 120) || nome,
+    slogan: texto(d.slogan || d.tagline, 200),
+    sigla: (texto(d.sigla || d.initials, 4) || nome.slice(0, 2)).toUpperCase(),
+    cor: corValida(d.cor || d.accent, MARCA_PADRAO.cor),
+    cor_escura: corValida(d.cor_escura || d.accentDark, MARCA_PADRAO.cor_escura),
+  };
+}
+function validarAtalhos(lista) {
+  if (!Array.isArray(lista)) throw Object.assign(
+    new Error('Atalhos precisam ser uma lista de telas'), { status: 400 });
+  const limpos = [];
+  for (const id of lista) {
+    const tela = texto(id, 40);
+    if (!TELAS.includes(tela)) throw Object.assign(
+      new Error('Tela desconhecida nos atalhos: ' + tela), { status: 400 });
+    if (!limpos.includes(tela)) limpos.push(tela);
+  }
+  return limpos.slice(0, 12);
+}
+function validarSettings(d) {
+  d = d || {};
+  const saida = {};
+  for (const [chave, valor] of Object.entries(d)) {
+    if (!CHAVES_SETTINGS.includes(chave)) throw Object.assign(
+      new Error('Configuração não permitida aqui: ' + chave +
+        ' (chaves/segredos ficam só na tela Admin A–F)'), { status: 400 });
+    if (chave === 'marca') saida.marca = validarMarca(valor);
+    else if (valor && typeof valor === 'object' && !Array.isArray(valor)) {
+      const limpo = {};
+      for (const [k, v] of Object.entries(valor)) {
+        if (/secret|token|senha|password|api[_-]?key|chave/i.test(k))
+          throw Object.assign(new Error(
+            'Segredo não mora em configurações: ' + k), { status: 400 });
+        limpo[texto(k, 60)] = typeof v === 'boolean' ? v : texto(v, 200);
+      }
+      saida[chave] = limpo;
+    } else throw Object.assign(
+      new Error('Configuração ' + chave + ' precisa ser um objeto'),
+      { status: 400 });
+  }
+  if (!Object.keys(saida).length) throw Object.assign(
+    new Error('Nada para salvar nas configurações'), { status: 400 });
+  return saida;
+}
+function validarUsuario(d, exigirSenha) {
+  d = d || {};
+  const nome = texto(d.nome || d.name, 120);
+  const email = texto(d.email, 160).toLowerCase();
+  if (!nome) throw Object.assign(
+    new Error('Informe o nome do usuário'), { status: 400 });
+  if (!emailValido(email)) throw Object.assign(
+    new Error('Informe um e-mail válido'), { status: 400 });
+  const senha = String(d.senha || d.password || d.nova_senha || '');
+  if ((exigirSenha || senha) && senha.length < 8) throw Object.assign(
+    new Error('A senha precisa ter ao menos 8 caracteres'), { status: 400 });
+  return { nome, email, senha,
+    perfil: (d.perfil || d.role) === 'admin' ? 'admin' : 'usuario',
+    ativo: d.ativo !== false && d.active !== false };
+}
+function validarVenda(d) {
+  d = d || {};
+  const cliente = texto(d.cliente_nome || d.cliente, 160);
+  if (!cliente) throw Object.assign(
+    new Error('Informe o nome do cliente da venda manual'), { status: 400 });
+  const valor = numero(d.valor);
+  if (!(valor > 0)) throw Object.assign(
+    new Error('Informe o valor da venda (maior que zero)'), { status: 400 });
+  const estado = texto(d.estado || d.status || 'novo', 30)
+    .toLowerCase().replace(/\s+/g, '_');
+  if (!ESTADOS_VENDA.includes(estado)) throw Object.assign(
+    new Error('Estado da venda precisa ser: ' + ESTADOS_VENDA.join(', ')),
+    { status: 400 });
+  return { cliente_nome: cliente, valor, estado,
+    canal: texto(d.canal, 80) || 'manual',
+    comissao: numero(d.comissao),
+    produto_id: parseInt(d.produto_id, 10) || null,
+    quantidade: Math.max(1, parseInt(d.quantidade, 10) || 1),
+    pagamento: texto(d.pagamento, 60),
+    data: texto(d.data, 10) || null,
+    observacao: texto(d.observacao, 500) };
+}
+function validarCompra(d) {
+  d = d || {};
+  const fornecedor = texto(d.fornecedor, 160);
+  if (!fornecedor) throw Object.assign(
+    new Error('Informe o fornecedor da compra manual'), { status: 400 });
+  const quantidade = Math.max(1, parseInt(d.quantidade, 10) || 1);
+  const custo = numero(d.custo_unitario != null ? d.custo_unitario : d.custo);
+  const valor = numero(d.valor) || Math.round(quantidade * custo * 100) / 100;
+  if (!(valor > 0)) throw Object.assign(
+    new Error('Informe o valor total ou o custo unitário da compra'),
+    { status: 400 });
+  const estado = texto(d.estado || d.status || 'pedida', 30)
+    .toLowerCase().replace(/\s+/g, '_')
+    .replace('em_transito', 'transito').replace('recebido', 'recebida');
+  if (!ESTADOS_COMPRA.includes(estado)) throw Object.assign(
+    new Error('Estado da compra precisa ser: ' + ESTADOS_COMPRA.join(', ')),
+    { status: 400 });
+  return { fornecedor, quantidade, custo_unitario: custo, valor, estado,
+    produto_id: parseInt(d.produto_id, 10) || null,
+    produto_nome: texto(d.produto_nome || d.produto, 200),
+    prevista_em: texto(d.prevista_em || d.previsao, 10) || null,
+    observacao: texto(d.observacao, 500) };
+}
+function validarCategoria(d) {
+  d = d || {};
+  const nome = texto(d.nome || d.name, 120);
+  if (!nome) throw Object.assign(
+    new Error('Informe o nome da categoria'), { status: 400 });
+  return { nome,
+    departamento: texto(d.departamento, 120),
+    cor: corValida(d.cor || d.color, MARCA_PADRAO.cor),
+    pai: texto(d.pai || d.categoria_pai, 120),
+    ativo: d.ativo !== false };
+}
+function normalizarTelefone(v) {
+  let digitos = String(v || '').replace(/\D/g, '');
+  if (digitos.startsWith('00')) digitos = digitos.slice(2);
+  if (digitos && !digitos.startsWith('55') && digitos.length <= 11)
+    digitos = '55' + digitos;
+  return digitos.slice(0, 15);
+}
+function validarContato(d) {
+  d = d || {};
+  const nome = texto(d.nome || d.name, 160);
+  if (!nome) throw Object.assign(
+    new Error('Informe o nome do contato'), { status: 400 });
+  const email = texto(d.email, 160).toLowerCase();
+  if (email && !emailValido(email)) throw Object.assign(
+    new Error('E-mail do contato inválido'), { status: 400 });
+  return { nome, email, telefone: normalizarTelefone(d.telefone || d.phone),
+    empresa: texto(d.empresa || d.company, 160),
+    tipo: ['Cliente', 'Lead', 'Fornecedor'].includes(d.tipo) ? d.tipo : 'Cliente',
+    situacao: texto(d.situacao || d.status, 40) || 'Ativo',
+    cidade: texto(d.cidade || d.city, 120),
+    tags: texto(Array.isArray(d.tags) ? d.tags.join(', ') : d.tags, 300) };
+}
+
+// ---------- senhas/sessões (WebCrypto, padrão Dinka01) ----------
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const deB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function derivar(senha, salt, iteracoes) {
+  const chave = await crypto.subtle.importKey('raw',
+    new TextEncoder().encode(String(senha)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: iteracoes, hash: 'SHA-256' }, chave, 256);
+  return new Uint8Array(bits);
+}
+async function novaSenhaHash(senha) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await derivar(senha, salt, 100000);
+  return 'pbkdf2$100000$' + b64(salt) + '$' + b64(hash);
+}
+async function conferirSenhaHash(guardado, senha) {
+  if (!guardado || !String(guardado).startsWith('pbkdf2$')) return false;
+  const [, iter, saltB64, hashB64] = String(guardado).split('$');
+  const calc = await derivar(senha, deB64(saltB64), parseInt(iter, 10) || 100000);
+  const esperado = deB64(hashB64);
+  if (calc.length !== esperado.length) return false;
+  let dif = 0;
+  for (let i = 0; i < calc.length; i++) dif |= calc[i] ^ esperado[i];
+  return dif === 0;
+}
+async function sha256Hex(texto2) {
+  const h = await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(texto2));
+  return [...new Uint8Array(h)]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function tokenAleatorio() {
+  return [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const publico = (u) => ({ id: Number(u.id), nome: u.nome, email: u.email,
+  perfil: u.perfil, ativo: u.ativo !== false,
+  precisa_trocar: !!u.precisa_trocar,
+  criado_em: u.criado_em || null });
+
+function criarConta(deps) {
+  const sql = deps.sql;
+  let schemaPronto = false;
+  async function garantirSchema(env) {
+    if (schemaPronto) return;
+    for (const comando of SQL_CONTA.split(/;\s*\n/)
+        .map((s) => s.trim()).filter(Boolean))
+      await sql(env, comando, []);
+    schemaPronto = true;
+  }
+  function json(status, corpo, extra) {
+    return new Response(JSON.stringify(corpo), {
+      status,
+      headers: Object.assign({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers':
+          'Content-Type, Authorization, X-Admin-Token, X-Requested-With',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      }, extra || {}),
+    });
+  }
+  const erro = (status, msg) => Object.assign(new Error(msg), { status });
+  function ehTokenAdmin(req, env) {
+    if (!env.ADMIN_TOKEN) return false;
+    const cab = req.headers.get('x-admin-token') ||
+      (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    return cab !== '' && cab === env.ADMIN_TOKEN;
+  }
+  function cookies(req) {
+    const out = {};
+    for (const parte of (req.headers.get('cookie') || '').split(';')) {
+      const i = parte.indexOf('=');
+      if (i > 0) out[parte.slice(0, i).trim()] =
+        decodeURIComponent(parte.slice(i + 1).trim());
+    }
+    return out;
+  }
+  async function usuarioDaSessao(req, env) {
+    const token = cookies(req)[COOKIE];
+    if (!token || !env.DATABASE_URL) return null;
+    const rows = await sql(env,
+      `select u.id, u.nome, u.email, u.perfil, u.ativo, u.precisa_trocar
+         from sessoes s join usuarios u on u.id = s.usuario_id
+        where s.token_hash = $1 and s.expira_em > $2`,
+      [await sha256Hex(token), Date.now()]);
+    const u = rows[0];
+    return u && u.ativo !== false ? u : null;
+  }
+  // Acesso: token Admin (letra A) OU sessão. Escrita com cookie exige
+  // X-Requested-With (CSRF, igual Dinka01); token Admin dispensa.
+  async function acesso(req, env, nivel) {
+    const tokenAdmin = ehTokenAdmin(req, env);
+    const usuario = tokenAdmin ? null : await usuarioDaSessao(req, env);
+    const ehAdmin = tokenAdmin || (usuario && usuario.perfil === 'admin');
+    if (nivel === 'admin' && !ehAdmin)
+      throw erro(401, 'Exige token Admin (letra A) ou login de administrador');
+    if (nivel === 'logado' && !tokenAdmin && !usuario)
+      throw erro(401, 'Faça login ou cole o token Admin na tela Admin');
+    if (usuario && !tokenAdmin &&
+        ['POST', 'PUT', 'DELETE'].includes(req.method) &&
+        req.headers.get('x-requested-with') !== 'XMLHttpRequest')
+      throw erro(403, 'Requisição não autorizada (CSRF)');
+    return { tokenAdmin, usuario, ehAdmin,
+      ator: usuario ? usuario.nome : 'Admin (token)' };
+  }
+  async function auditar(env, ator, acao, detalhe) {
+    try {
+      await sql(env,
+        'insert into auditoria (acao, detalhe, ator) values ($1,$2,$3)',
+        [acao, detalhe || '', ator || 'Admin']);
+    } catch { /* auditoria nunca derruba a operação */ }
+  }
+  async function notificar(env, texto2, icone) {
+    try {
+      await sql(env,
+        'insert into notificacoes (texto, icone) values ($1,$2)',
+        [texto2, icone || 'sino']);
+    } catch { /* notificação nunca derruba a operação */ }
+  }
+  async function lerPreferencia(env, chave) {
+    const rows = await sql(env,
+      'select valor from preferencias where chave = $1', [chave]);
+    return rows.length ? rows[0].valor : null;
+  }
+  async function gravarPreferencia(env, chave, valor) {
+    await sql(env,
+      `insert into preferencias (chave, valor) values ($1, $2::jsonb)
+       on conflict (chave) do update set valor = excluded.valor,
+         atualizado_em = now()`,
+      [chave, JSON.stringify(valor)]);
+  }
+  async function marcaAtual(env) {
+    const guardada = env.DATABASE_URL
+      ? await lerPreferencia(env, 'marca').catch(() => null) : null;
+    return Object.assign({}, MARCA_PADRAO, guardada || {});
+  }
+
+  async function tratar(req, env) {
+    const url = new URL(req.url);
+    const caminho = url.pathname.replace(/\/+$/, '') || '/';
+    const base = '/api/dinka02/';
+    const ehConta = caminho.startsWith(base + 'login') ||
+      caminho.startsWith(base + 'logout') ||
+      caminho.startsWith(base + 'me') ||
+      caminho.startsWith(base + 'usuarios') ||
+      caminho.startsWith(base + 'redefinir-senha') ||
+      caminho.startsWith(base + 'trocar-senha') ||
+      caminho.startsWith(base + 'marca') ||
+      caminho.startsWith(base + 'configuracoes') ||
+      caminho.startsWith(base + 'atalhos') ||
+      caminho.startsWith(base + 'notificacoes') ||
+      caminho.startsWith(base + 'manual/');
+    if (!ehConta) return null;
+    try {
+      if (req.method === 'OPTIONS') return json(204, {});
+      const corpo = req.method === 'GET' ? {} :
+        await req.json().catch(() => ({}));
+      const q = url.searchParams;
+
+      // Marca é identidade visual pública (sem segredo): leitura livre
+      // para a tela pintar nome/cor antes do login. Escrita só Admin.
+      if (caminho === base + 'marca' && req.method === 'GET') {
+        // Sem DDL em rota pública: tabela ainda inexistente cai no padrão.
+        return json(200, { marca: await marcaAtual(env) });
+      }
+
+      await garantirSchema(env);
+
+      // ---- login / logout / me ----
+      if (caminho === base + 'login' && req.method === 'POST') {
+        const email = texto(corpo.email, 160).toLowerCase();
+        const rows = await sql(env,
+          'select * from usuarios where email = $1', [email]);
+        const achado = rows[0];
+        if (achado && achado.precisa_trocar)
+          throw erro(403, 'Primeiro acesso: defina a senha com o token ' +
+            'Admin (letra A) na tela Usuários e Acesso.');
+        if (!achado ||
+            !(await conferirSenhaHash(achado.senha_hash,
+              corpo.senha || corpo.password || '')))
+          throw erro(401, 'E-mail ou senha incorretos.');
+        if (achado.ativo === false) throw erro(403, 'Usuário desativado.');
+        const token = tokenAleatorio();
+        await sql(env,
+          'insert into sessoes (token_hash, usuario_id, expira_em) values ($1,$2,$3)',
+          [await sha256Hex(token), achado.id, Date.now() + SESSAO_MS]);
+        await auditar(env, achado.nome, 'auth.login', achado.email);
+        const seguro = url.protocol === 'https:' ? '; Secure' : '';
+        return json(200, { ok: true, usuario: publico(achado) }, {
+          'Set-Cookie': COOKIE + '=' + token +
+            '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
+            Math.floor(SESSAO_MS / 1000) + seguro });
+      }
+      if (caminho === base + 'logout' && req.method === 'POST') {
+        const token = cookies(req)[COOKIE];
+        if (token)
+          await sql(env, 'delete from sessoes where token_hash = $1',
+            [await sha256Hex(token)]);
+        return json(200, { ok: true }, {
+          'Set-Cookie': COOKIE +
+            '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+      }
+      if (caminho === base + 'me' && req.method === 'GET') {
+        const usuario = await usuarioDaSessao(req, env);
+        return json(200, { usuario: usuario ? publico(usuario) : null,
+          token_admin: ehTokenAdmin(req, env) });
+      }
+
+      // ---- primeiro usuário / redefinir senha com token Admin ----
+      if (caminho === base + 'redefinir-senha' && req.method === 'POST') {
+        if (!ehTokenAdmin(req, env))
+          throw erro(401, 'Token Admin (letra A) ausente ou inválido');
+        const email = texto(corpo.email, 160).toLowerCase();
+        const senha = String(corpo.nova_senha || corpo.senha || '');
+        if (!emailValido(email) || senha.length < 8)
+          throw erro(400,
+            'Informe e-mail válido e nova senha com ao menos 8 caracteres');
+        const hash = await novaSenhaHash(senha);
+        const rows = await sql(env,
+          `update usuarios set senha_hash = $2, precisa_trocar = false,
+             atualizado_em = now() where email = $1
+           returning id, nome, email, perfil, ativo, precisa_trocar, criado_em`,
+          [email, hash]);
+        let usuario = rows[0];
+        if (!usuario) {
+          // Bootstrap: ainda não existe usuário com esse e-mail — nasce
+          // administrador com a senha que o Renato acabou de definir.
+          const nome = texto(corpo.nome, 120);
+          if (!nome) throw erro(404, 'Usuário não encontrado: ' + email +
+            '. Para criar o primeiro, informe também o nome.');
+          const criados = await sql(env,
+            `insert into usuarios (nome, email, senha_hash, perfil)
+             values ($1,$2,$3,'admin')
+             returning id, nome, email, perfil, ativo, precisa_trocar, criado_em`,
+            [nome, email, hash]);
+          usuario = criados[0];
+        }
+        await sql(env, 'delete from sessoes where usuario_id = $1',
+          [usuario.id]);
+        await auditar(env, 'Admin (token)', 'auth.senha.redefinir',
+          usuario.email);
+        return json(200, { ok: true, usuario: publico(usuario),
+          mensagem: 'Senha definida. Entre pela tela Usuários e Acesso.' });
+      }
+      if (caminho === base + 'trocar-senha' && req.method === 'POST') {
+        const ac = await acesso(req, env, 'logado');
+        if (!ac.usuario)
+          throw erro(400, 'Troca de senha é do usuário logado; com token ' +
+            'Admin use redefinir-senha');
+        const rows = await sql(env,
+          'select * from usuarios where id = $1', [ac.usuario.id]);
+        if (!(await conferirSenhaHash(rows[0].senha_hash,
+            corpo.senha_atual || corpo.current || '')))
+          throw erro(400, 'Senha atual incorreta.');
+        const nova = String(corpo.nova_senha || corpo.password || '');
+        if (nova.length < 8)
+          throw erro(400, 'A nova senha deve ter ao menos 8 caracteres.');
+        await sql(env,
+          `update usuarios set senha_hash = $2, precisa_trocar = false,
+             atualizado_em = now() where id = $1`,
+          [ac.usuario.id, await novaSenhaHash(nova)]);
+        await auditar(env, ac.ator, 'auth.senha.trocar', ac.usuario.email);
+        return json(200, { ok: true, mensagem: 'Senha alterada.' });
+      }
+
+      // ---- usuários (só Admin; hash nunca sai) ----
+      const mUsuario = caminho.match(/^\/api\/dinka02\/usuarios(?:\/(\d+))?$/);
+      if (mUsuario) {
+        const ac = await acesso(req, env, 'admin');
+        const id = mUsuario[1] ? Number(mUsuario[1]) : null;
+        if (req.method === 'GET' && !id) {
+          const rows = await sql(env,
+            `select id, nome, email, perfil, ativo, precisa_trocar, criado_em
+               from usuarios order by id`, []);
+          return json(200, { usuarios: rows.map(publico),
+            total: rows.length });
+        }
+        if (req.method === 'POST' && !id) {
+          const u = validarUsuario(corpo, true);
+          const existe = await sql(env,
+            'select id from usuarios where email = $1', [u.email]);
+          if (existe.length) throw erro(409, 'E-mail já cadastrado.');
+          const rows = await sql(env,
+            `insert into usuarios (nome, email, senha_hash, perfil, ativo)
+             values ($1,$2,$3,$4,$5)
+             returning id, nome, email, perfil, ativo, precisa_trocar, criado_em`,
+            [u.nome, u.email, await novaSenhaHash(u.senha), u.perfil, u.ativo]);
+          await auditar(env, ac.ator, 'usuario.criar',
+            u.email + ' (' + u.perfil + ')');
+          return json(201, { ok: true, usuario: publico(rows[0]) });
+        }
+        if (req.method === 'PUT' && id) {
+          const atual = await sql(env,
+            'select * from usuarios where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Usuário não encontrado.');
+          const u = validarUsuario(Object.assign({}, atual[0], corpo,
+            { senha: corpo.senha || corpo.password || '' }), false);
+          const outro = await sql(env,
+            'select id from usuarios where email = $1 and id <> $2',
+            [u.email, id]);
+          if (outro.length) throw erro(409, 'E-mail já cadastrado.');
+          if (atual[0].perfil === 'admin' &&
+              (u.perfil !== 'admin' || !u.ativo)) {
+            const admins = await sql(env,
+              `select count(*)::int as total from usuarios
+                where perfil = 'admin' and ativo`, []);
+            if ((admins[0] && admins[0].total) <= 1)
+              throw erro(409, 'Não dá para rebaixar/desativar o único ' +
+                'administrador ativo.');
+          }
+          const hash = u.senha ? await novaSenhaHash(u.senha)
+            : atual[0].senha_hash;
+          const rows = await sql(env,
+            `update usuarios set nome=$2, email=$3, senha_hash=$4,
+               perfil=$5, ativo=$6, precisa_trocar=false, atualizado_em=now()
+             where id=$1
+             returning id, nome, email, perfil, ativo, precisa_trocar, criado_em`,
+            [id, u.nome, u.email, hash, u.perfil, u.ativo]);
+          if (u.senha || !u.ativo)
+            await sql(env, 'delete from sessoes where usuario_id = $1', [id]);
+          await auditar(env, ac.ator, 'usuario.editar', u.email);
+          return json(200, { ok: true, usuario: publico(rows[0]) });
+        }
+        if (req.method === 'DELETE' && id) {
+          if (ac.usuario && Number(ac.usuario.id) === id)
+            throw erro(400, 'Você não pode excluir a si mesmo.');
+          const atual = await sql(env,
+            'select * from usuarios where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Usuário não encontrado.');
+          if (atual[0].perfil === 'admin' && atual[0].ativo) {
+            const admins = await sql(env,
+              `select count(*)::int as total from usuarios
+                where perfil = 'admin' and ativo`, []);
+            if ((admins[0] && admins[0].total) <= 1)
+              throw erro(409, 'Não dá para excluir o único administrador ativo.');
+          }
+          await sql(env, 'delete from usuarios where id = $1', [id]);
+          await auditar(env, ac.ator, 'usuario.excluir', atual[0].email);
+          return json(200, { ok: true });
+        }
+        throw erro(405, 'Método não suportado em usuários');
+      }
+
+      // ---- marca / settings ----
+      if (caminho === base + 'marca' && req.method === 'PUT') {
+        const ac = await acesso(req, env, 'admin');
+        const marca = validarMarca(corpo.marca || corpo);
+        await gravarPreferencia(env, 'marca', marca);
+        await auditar(env, ac.ator, 'marca.salvar', marca.nome);
+        return json(200, { ok: true, marca });
+      }
+      if (caminho === base + 'configuracoes') {
+        if (req.method === 'GET') {
+          await acesso(req, env, 'logado');
+          const [marca, geral, notif] = await Promise.all([
+            marcaAtual(env), lerPreferencia(env, 'geral'),
+            lerPreferencia(env, 'notificacoes')]);
+          return json(200, { configuracoes: {
+            marca, geral: geral || { idioma: 'pt-BR', moeda: 'BRL' },
+            notificacoes: notif || { mostrar: true } },
+            telas: TELAS });
+        }
+        if (req.method === 'PUT' || req.method === 'POST') {
+          const ac = await acesso(req, env, 'admin');
+          const limpas = validarSettings(corpo.configuracoes || corpo);
+          for (const [chave, valor] of Object.entries(limpas))
+            await gravarPreferencia(env, chave, valor);
+          await auditar(env, ac.ator, 'configuracoes.salvar',
+            Object.keys(limpas).join(', '));
+          return json(200, { ok: true, configuracoes: limpas });
+        }
+      }
+
+      // ---- atalhos (por usuário logado; token Admin = global) ----
+      if (caminho === base + 'atalhos') {
+        const ac = await acesso(req, env, 'logado');
+        const chave = ac.usuario ? 'atalhos:' + ac.usuario.id : 'atalhos:global';
+        if (req.method === 'GET') {
+          const guardados = await lerPreferencia(env, chave) ||
+            (ac.usuario ? await lerPreferencia(env, 'atalhos:global') : null);
+          return json(200, { atalhos: guardados || ATALHOS_PADRAO,
+            telas: TELAS });
+        }
+        if (req.method === 'PUT' || req.method === 'POST') {
+          const atalhos = validarAtalhos(corpo.atalhos);
+          await gravarPreferencia(env, chave, atalhos);
+          await auditar(env, ac.ator, 'atalhos.salvar', atalhos.join(', '));
+          return json(200, { ok: true, atalhos });
+        }
+      }
+
+      // ---- notificações ----
+      if (caminho.startsWith(base + 'notificacoes')) {
+        const ac = await acesso(req, env, 'logado');
+        if (caminho === base + 'notificacoes' && req.method === 'GET') {
+          const rows = await sql(env,
+            `select id, texto, icone, lida, criado_em from notificacoes
+              order by id desc limit 100`, []);
+          return json(200, { notificacoes: rows,
+            nao_lidas: rows.filter((n) => !n.lida).length });
+        }
+        if (caminho === base + 'notificacoes' && req.method === 'POST') {
+          if (!ac.ehAdmin) throw erro(403, 'Criar notificação exige Admin');
+          const texto2 = texto(corpo.texto, 300);
+          if (!texto2) throw erro(400, 'Informe o texto da notificação');
+          const rows = await sql(env,
+            `insert into notificacoes (texto, icone) values ($1,$2)
+             returning id, texto, icone, lida, criado_em`,
+            [texto2, texto(corpo.icone, 30) || 'sino']);
+          return json(201, { ok: true, notificacao: rows[0] });
+        }
+        if (caminho === base + 'notificacoes/marcar-todas-lidas' &&
+            req.method === 'POST') {
+          await sql(env,
+            'update notificacoes set lida = true where not lida', []);
+          return json(200, { ok: true });
+        }
+        const mNotif = caminho.match(
+          /^\/api\/dinka02\/notificacoes\/(\d+)(\/lida)?$/);
+        if (mNotif && req.method === 'POST' && mNotif[2]) {
+          const rows = await sql(env,
+            'update notificacoes set lida = true where id = $1 returning id',
+            [Number(mNotif[1])]);
+          if (!rows.length) throw erro(404, 'Notificação não encontrada');
+          return json(200, { ok: true });
+        }
+        if (mNotif && req.method === 'DELETE' && !mNotif[2]) {
+          if (!ac.ehAdmin) throw erro(403, 'Excluir notificação exige Admin');
+          const rows = await sql(env,
+            'delete from notificacoes where id = $1 returning id',
+            [Number(mNotif[1])]);
+          if (!rows.length) throw erro(404, 'Notificação não encontrada');
+          return json(200, { ok: true });
+        }
+        throw erro(404, 'Rota de notificações não encontrada: ' + caminho);
+      }
+
+      // ---- CRUD manual: vendas / compras / categorias / contatos ----
+      const mManual = caminho.match(
+        /^\/api\/dinka02\/manual\/(vendas|compras|categorias|contatos)(?:\/(\d+))?$/);
+      if (mManual) {
+        const recurso = mManual[1];
+        const id = mManual[2] ? Number(mManual[2]) : null;
+        const ac = await acesso(req, env,
+          req.method === 'GET' ? 'logado' : 'admin');
+        const busca = texto(q.get('busca'), 120);
+
+        if (recurso === 'vendas') {
+          if (req.method === 'GET' && !id) {
+            const rows = await sql(env,
+              `select id, canal, valor, comissao, estado, fonte, origem_id,
+                      produto_id, dados, criado_em, atualizado_em
+                 from pedidos
+                where ($1 = '' or dados->>'cliente_nome' ilike '%' || $1 || '%'
+                       or canal ilike '%' || $1 || '%')
+                order by id desc limit 500`, [busca]);
+            const manuais = rows.filter((r) => r.fonte === 'manual');
+            return json(200, { vendas: rows, manuais: manuais.length,
+              estados: ESTADOS_VENDA,
+              total_manual: Math.round(manuais
+                .filter((r) => r.estado !== 'cancelado')
+                .reduce((s, r) => s + numero(r.valor), 0) * 100) / 100 });
+          }
+          if (req.method === 'POST' && !id) {
+            const v = validarVenda(corpo);
+            const rows = await sql(env,
+              `insert into pedidos (canal, valor, comissao, estado, fonte,
+                  produto_id, dados)
+               values ($1,$2,$3,$4,'manual',$5,$6::jsonb) returning *`,
+              [v.canal, v.valor, v.comissao, v.estado, v.produto_id,
+               JSON.stringify({ cliente_nome: v.cliente_nome,
+                 quantidade: v.quantidade, pagamento: v.pagamento,
+                 data: v.data, observacao: v.observacao, manual: true })]);
+            await auditar(env, ac.ator, 'venda.manual.criar',
+              '#' + rows[0].id + ' ' + v.cliente_nome);
+            await notificar(env, 'Venda manual #' + rows[0].id + ' — ' +
+              v.cliente_nome, 'venda');
+            return json(201, { ok: true, venda: rows[0] });
+          }
+          const atual = await sql(env,
+            'select * from pedidos where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Venda não encontrada');
+          if (atual[0].fonte !== 'manual')
+            throw erro(409, 'Venda sincronizada de loja (' +
+              (atual[0].fonte || 'origem') + ') não é editada aqui; ' +
+              'corrija na loja de origem.');
+          if (req.method === 'PUT') {
+            const dadosAtual = atual[0].dados || {};
+            const v = validarVenda(Object.assign({}, dadosAtual, atual[0],
+              corpo, { cliente_nome: corpo.cliente_nome ||
+                dadosAtual.cliente_nome }));
+            const rows = await sql(env,
+              `update pedidos set canal=$2, valor=$3, comissao=$4, estado=$5,
+                  produto_id=$6, dados=$7::jsonb, atualizado_em=now()
+                where id=$1 returning *`,
+              [id, v.canal, v.valor, v.comissao, v.estado, v.produto_id,
+               JSON.stringify(Object.assign({}, dadosAtual, {
+                 cliente_nome: v.cliente_nome, quantidade: v.quantidade,
+                 pagamento: v.pagamento, data: v.data,
+                 observacao: v.observacao, manual: true }))]);
+            await auditar(env, ac.ator, 'venda.manual.editar', '#' + id);
+            return json(200, { ok: true, venda: rows[0] });
+          }
+          if (req.method === 'DELETE') {
+            await sql(env, 'delete from pedidos where id = $1', [id]);
+            await auditar(env, ac.ator, 'venda.manual.excluir', '#' + id);
+            return json(200, { ok: true });
+          }
+        }
+
+        if (recurso === 'compras') {
+          if (req.method === 'GET' && !id) {
+            const rows = await sql(env,
+              `select id, fonte, origem_id, fornecedor, estado, valor,
+                      prevista_em, recebida_em, dados, criado_em, atualizado_em
+                 from compras
+                where ($1 = '' or fornecedor ilike '%' || $1 || '%')
+                order by id desc limit 500`, [busca]);
+            return json(200, { compras: rows, estados: ESTADOS_COMPRA,
+              manuais: rows.filter((r) => r.fonte === 'manual').length });
+          }
+          const registrarEstoque = async (compra, c) => {
+            const dados = compra.dados || {};
+            if (c.estado !== 'recebida' || !c.produto_id ||
+                dados.estoque_registrado) return compra;
+            const upd = await sql(env,
+              `update estoque set quantidade = quantidade + $2,
+                  atualizado_em = now()
+                where produto_id = $1 and local = 'principal' returning id`,
+              [c.produto_id, c.quantidade]);
+            if (!upd.length)
+              await sql(env,
+                `insert into estoque (produto_id, local, quantidade)
+                 values ($1,'principal',$2)`, [c.produto_id, c.quantidade]);
+            const rows = await sql(env,
+              `update compras set recebida_em = coalesce(recebida_em, now()),
+                  dados = dados || '{"estoque_registrado":true}'::jsonb
+                where id = $1 returning *`, [compra.id]);
+            return rows[0] || compra;
+          };
+          if (req.method === 'POST' && !id) {
+            const c = validarCompra(corpo);
+            let rows = await sql(env,
+              `insert into compras (fonte, fornecedor, estado, valor,
+                  prevista_em, dados)
+               values ('manual',$1,$2,$3,$4::timestamptz,$5::jsonb)
+               returning *`,
+              [c.fornecedor, c.estado, c.valor, c.prevista_em,
+               JSON.stringify({ produto_id: c.produto_id,
+                 produto_nome: c.produto_nome, quantidade: c.quantidade,
+                 custo_unitario: c.custo_unitario,
+                 observacao: c.observacao, manual: true })]);
+            rows = [await registrarEstoque(rows[0], c)];
+            await auditar(env, ac.ator, 'compra.manual.criar',
+              '#' + rows[0].id + ' ' + c.fornecedor);
+            await notificar(env, 'Compra manual #' + rows[0].id + ' — ' +
+              c.fornecedor, 'compra');
+            return json(201, { ok: true, compra: rows[0] });
+          }
+          const atual = await sql(env,
+            'select * from compras where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Compra não encontrada');
+          if (atual[0].fonte !== 'manual')
+            throw erro(409, 'Compra sincronizada de loja (' +
+              (atual[0].fonte || 'origem') + ') não é editada aqui.');
+          if (req.method === 'PUT') {
+            const dadosAtual = atual[0].dados || {};
+            const c = validarCompra(Object.assign({}, dadosAtual, atual[0],
+              corpo, { prevista_em: corpo.prevista_em ||
+                (atual[0].prevista_em
+                  ? String(atual[0].prevista_em).slice(0, 10) : null) }));
+            let rows = await sql(env,
+              `update compras set fornecedor=$2, estado=$3, valor=$4,
+                  prevista_em=$5::timestamptz, dados=$6::jsonb,
+                  atualizado_em=now()
+                where id=$1 returning *`,
+              [id, c.fornecedor, c.estado, c.valor, c.prevista_em,
+               JSON.stringify(Object.assign({}, dadosAtual, {
+                 produto_id: c.produto_id, produto_nome: c.produto_nome,
+                 quantidade: c.quantidade, custo_unitario: c.custo_unitario,
+                 observacao: c.observacao, manual: true }))]);
+            rows = [await registrarEstoque(rows[0], c)];
+            await auditar(env, ac.ator, 'compra.manual.editar',
+              '#' + id + ' → ' + c.estado);
+            return json(200, { ok: true, compra: rows[0] });
+          }
+          if (req.method === 'DELETE') {
+            await sql(env, 'delete from compras where id = $1', [id]);
+            await auditar(env, ac.ator, 'compra.manual.excluir', '#' + id);
+            return json(200, { ok: true });
+          }
+        }
+
+        if (recurso === 'categorias') {
+          if (req.method === 'GET' && !id) {
+            const rows = await sql(env,
+              `select id, fonte, origem_id, nome, departamento, loja_id,
+                      ativo, dados, criado_em, atualizado_em
+                 from categorias
+                where ($1 = '' or nome ilike '%' || $1 || '%')
+                order by fonte, nome limit 1000`, [busca]);
+            return json(200, { categorias: rows,
+              manuais: rows.filter((r) => r.fonte === 'manual').length });
+          }
+          if (req.method === 'POST' && !id) {
+            const c = validarCategoria(corpo);
+            const rows = await sql(env,
+              `insert into categorias (fonte, origem_id, nome, departamento,
+                  ativo, dados)
+               values ('manual',$1,$2,$3,$4,$5::jsonb) returning *`,
+              ['manual-' + tokenAleatorio().slice(0, 16), c.nome,
+               c.departamento, c.ativo,
+               JSON.stringify({ cor: c.cor, pai: c.pai, manual: true })]);
+            await auditar(env, ac.ator, 'categoria.manual.criar', c.nome);
+            return json(201, { ok: true, categoria: rows[0] });
+          }
+          const atual = await sql(env,
+            'select * from categorias where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Categoria não encontrada');
+          if (atual[0].fonte !== 'manual')
+            throw erro(409, 'Categoria sincronizada de loja (' +
+              atual[0].fonte + ') não é editada aqui; a sincronização ' +
+              'sobrescreveria a alteração.');
+          if (req.method === 'PUT') {
+            const dadosAtual = atual[0].dados || {};
+            const c = validarCategoria(Object.assign({}, dadosAtual,
+              atual[0], corpo));
+            const rows = await sql(env,
+              `update categorias set nome=$2, departamento=$3, ativo=$4,
+                  dados=$5::jsonb, atualizado_em=now()
+                where id=$1 returning *`,
+              [id, c.nome, c.departamento, c.ativo,
+               JSON.stringify(Object.assign({}, dadosAtual,
+                 { cor: c.cor, pai: c.pai, manual: true }))]);
+            await auditar(env, ac.ator, 'categoria.manual.editar', c.nome);
+            return json(200, { ok: true, categoria: rows[0] });
+          }
+          if (req.method === 'DELETE') {
+            await sql(env, 'delete from categorias where id = $1', [id]);
+            await auditar(env, ac.ator, 'categoria.manual.excluir',
+              atual[0].nome);
+            return json(200, { ok: true });
+          }
+        }
+
+        if (recurso === 'contatos') {
+          if (req.method === 'GET' && !id) {
+            const rows = await sql(env,
+              `select id, nome, canal, telefone, email, origem, dados,
+                      criado_em, atualizado_em
+                 from inbox_contatos
+                where ($1 = '' or nome ilike '%' || $1 || '%'
+                       or email ilike '%' || $1 || '%'
+                       or telefone ilike '%' || $1 || '%')
+                order by nome, id limit 500`, [busca]);
+            return json(200, { contatos: rows, total: rows.length,
+              manuais: rows.filter((r) => r.origem === 'manual').length });
+          }
+          const conferirDuplicado = async (c, excetoId) => {
+            if (c.telefone) {
+              const dup = await sql(env,
+                'select id from inbox_contatos where telefone = $1 and id <> $2',
+                [c.telefone, excetoId || 0]);
+              if (dup.length)
+                throw erro(409, 'Já existe contato com esse telefone (#' +
+                  dup[0].id + ').');
+            }
+            if (c.email) {
+              const dup = await sql(env,
+                'select id from inbox_contatos where email = $1 and id <> $2',
+                [c.email, excetoId || 0]);
+              if (dup.length)
+                throw erro(409, 'Já existe contato com esse e-mail (#' +
+                  dup[0].id + ').');
+            }
+          };
+          if (req.method === 'POST' && !id) {
+            const c = validarContato(corpo);
+            await conferirDuplicado(c, 0);
+            const rows = await sql(env,
+              `insert into inbox_contatos (nome, canal, telefone, email,
+                  origem, dados)
+               values ($1,'manual',$2,$3,'manual',$4::jsonb) returning *`,
+              [c.nome, c.telefone, c.email,
+               JSON.stringify({ empresa: c.empresa, tipo: c.tipo,
+                 situacao: c.situacao, cidade: c.cidade, tags: c.tags,
+                 manual: true })]);
+            await auditar(env, ac.ator, 'contato.manual.criar', c.nome);
+            return json(201, { ok: true, contato: rows[0] });
+          }
+          const atual = await sql(env,
+            'select * from inbox_contatos where id = $1', [id]);
+          if (!atual.length) throw erro(404, 'Contato não encontrado');
+          if (req.method === 'PUT') {
+            const dadosAtual = atual[0].dados || {};
+            const c = validarContato(Object.assign({}, dadosAtual,
+              atual[0], corpo));
+            await conferirDuplicado(c, id);
+            const rows = await sql(env,
+              `update inbox_contatos set nome=$2, telefone=$3, email=$4,
+                  dados=$5::jsonb, atualizado_em=now()
+                where id=$1 returning *`,
+              [id, c.nome, c.telefone, c.email,
+               JSON.stringify(Object.assign({}, dadosAtual, {
+                 empresa: c.empresa, tipo: c.tipo, situacao: c.situacao,
+                 cidade: c.cidade, tags: c.tags }))]);
+            await auditar(env, ac.ator, 'contato.editar',
+              '#' + id + ' ' + c.nome);
+            return json(200, { ok: true, contato: rows[0] });
+          }
+          if (req.method === 'DELETE') {
+            if (atual[0].origem !== 'manual')
+              throw erro(409, 'Contato vindo de ' +
+                (atual[0].origem || atual[0].canal) +
+                ' não é excluído aqui (histórico do Inbox/CRM). ' +
+                'Edite os dados ou deduplique no Inbox.');
+            await sql(env, 'delete from inbox_contatos where id = $1', [id]);
+            await auditar(env, ac.ator, 'contato.manual.excluir',
+              atual[0].nome);
+            return json(200, { ok: true });
+          }
+        }
+        throw erro(405, 'Método não suportado no CRUD manual');
+      }
+
+      return json(404, { erro: 'Rota não encontrada: ' + caminho });
+    } catch (e) {
+      return json(e.status || 500, { erro: e.message || 'Erro interno' });
+    }
+  }
+  return { tratar, usuarioDaSessao };
+}
+
+
+return { criarConta };
+})();
 const __dinka02 = (() => {
-// Dinka02 — configuração e rotas próprias sobre o framework-renato.
+// Dinka02 — configuração e rotas próprias sobre a API genérica do
+// framework-renato (api/generica.cjs: health/versão/dados/configurar
+// A–F + objetos de api/objetos.cjs em /api/objeto/:nome/:metodo).
 // Objeto chama a API pelos próprios métodos: cada tela (Lojas, CRM, ERP,
 // Orquestrador...) fala com /api/dados/<tabela> ou com as rotas daqui.
 // Leitura pública só de lojas/canais/produtos; escrita só Admin.
@@ -4173,7 +5481,7 @@ const __dinka02 = (() => {
 
 const CONFIG = {
   servico: 'dinka02',
-  versao: '0.5.1',
+  versao: '0.6.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
     'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',
@@ -4373,21 +5681,23 @@ function criarDinka02(deps) {
 
 return { criarDinka02, CONFIG };
 })();
-const __config = {"servico":"dinka02","versao":"0.5.1","tabelas":["lojas","canais","produtos","publicacoes","publicacao_canais","clientes","interacoes","pedidos","contas","estoque","contencao_registros","sincronizacoes","categorias","compras","publicacao_metricas","financeiro_transacoes","importacoes","auditoria"],"publicas":["lojas","canais","produtos","categorias"]};
-const __pagina = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Dinka02 — orquestração de lojas, marketplaces e publicações</title>\n<style>\n  :root{--fundo:#0f1420;--painel:#182032;--painel2:#1f2a44;--texto:#eef2f8;--suave:#9fb0c9;\n    --linha:#2b3a5c;--destaque:#ffb020;--ok:#37c978;--erro:#ff6b6b;--info:#4da3ff}\n  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;\n    background:var(--fundo);color:var(--texto)}\n  header{display:flex;gap:12px;align-items:center;padding:14px 20px;background:var(--painel);\n    border-bottom:1px solid var(--linha);flex-wrap:wrap}\n  header h1{font-size:20px;margin:0} header .sub{color:var(--suave);font-size:13px}\n  .selo{background:var(--destaque);color:#1a1200;border-radius:999px;padding:2px 10px;\n    font-size:12px;font-weight:700}\n  .selo.demo{background:var(--info);color:#04182e}\n  main{display:flex;min-height:calc(100vh - 60px)}\n  nav{width:220px;background:var(--painel);border-right:1px solid var(--linha);padding:12px}\n  nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);\n    padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}\n  nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}\n  section{flex:1;padding:20px;max-width:1180px}\n  h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}\n  .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}\n  .cartao{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px}\n  .cartao .num{font-size:30px;font-weight:800;color:var(--destaque)}\n  .cartao .rot{color:var(--suave);font-size:13px}\n  table{width:100%;border-collapse:collapse;background:var(--painel);border-radius:12px;overflow:hidden}\n  th,td{padding:10px 12px;border-bottom:1px solid var(--linha);text-align:left;font-size:14px;vertical-align:top}\n  th{color:var(--suave);font-size:12px;text-transform:uppercase;letter-spacing:.04em}\n  .estado{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}\n  .e-ok{background:#123d26;color:var(--ok)} .e-espera{background:#3d2f08;color:var(--destaque)}\n  .e-erro{background:#3d1414;color:var(--erro)} .e-neutro{background:var(--painel2);color:var(--suave)}\n  form.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;\n    background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin-bottom:16px}\n  label{font-size:13px;color:var(--suave);display:block}\n  input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;\n    border:1px solid var(--linha);background:var(--fundo);color:var(--texto);font-size:14px}\n  textarea{min-height:84px} .largo{grid-column:1/-1}\n  button.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;\n    padding:10px 16px;font-weight:700;cursor:pointer}\n  button.secundario{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);\n    border-radius:8px;padding:8px 12px;cursor:pointer}\n  .trava{background:#2a2105;border:1px solid var(--destaque);border-radius:12px;padding:14px 16px;margin:14px 0}\n  .pacote{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:14px;margin:10px 0}\n  .pacote pre{white-space:pre-wrap;font-family:inherit;margin:8px 0}\n  .aviso{color:var(--destaque);font-size:13px}\n  #mensagem{position:fixed;right:16px;bottom:16px;max-width:520px;border-radius:12px;\n    padding:14px 16px;display:none;z-index:9}\n  #mensagem.ok{background:#123d26;color:#d8ffe9;display:block}\n  #mensagem.erro{background:#3d1414;color:#ffe1e1;display:block}\n  #mensagem .texto{user-select:all;white-space:pre-wrap}\n  .chave{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin:12px 0}\n  .chave .linha{display:flex;gap:10px} .chave input{flex:1}\n  small{color:var(--suave)} a{color:var(--info)}\n  @media(max-width:760px){main{flex-direction:column}nav{width:auto;display:flex;flex-wrap:wrap}\n    nav button{width:auto}}\n</style>\n</head>\n<body>\n<header>\n  <h1>Dinka02</h1>\n  <span class=\"sub\">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>\n  <span class=\"selo\" id=\"selo-versao\">v0.5.1</span>\n  <span class=\"selo demo\" id=\"selo-modo\" hidden>demonstração local — nada gravado, nada postado</span>\n</header>\n<main>\n  <nav id=\"menu\"></nav>\n  <section id=\"tela\"></section>\n</main>\n<div id=\"mensagem\" role=\"status\"></div>\n\n<script>\n'use strict';\n// ===== Mensagens no padrão Renato: erro fica fixo e copiável; sucesso some em 6s.\nconst Mensagem = {\n  mostrar(texto, ok) {\n    const caixa = document.getElementById('mensagem');\n    caixa.className = ok ? 'ok' : 'erro';\n    caixa.innerHTML = '<div class=\"texto\"></div>' +\n      (ok ? '' : '<div style=\"margin-top:8px\"><button class=\"secundario\" id=\"msg-copiar\">Copiar</button> ' +\n        '<button class=\"secundario\" id=\"msg-fechar\">Fechar</button></div>');\n    caixa.querySelector('.texto').textContent = texto;\n    if (ok) setTimeout(() => { caixa.className = ''; caixa.style.display = 'none'; }, 6000);\n    else {\n      caixa.style.display = 'block';\n      document.getElementById('msg-fechar').onclick = () => { caixa.style.display = 'none'; };\n      document.getElementById('msg-copiar').onclick = () => navigator.clipboard.writeText(texto);\n    }\n  },\n  ok: (t) => Mensagem.mostrar(t, true),\n  erro: (t) => Mensagem.mostrar(t, false),\n};\n\n// ===== Transporte: cada objeto chama a API pelos próprios métodos.\nconst Transporte = {\n  token: () => sessionStorage.getItem('dinka02_admin_token') || '',\n  async chamar(caminho, opcoes) {\n    const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {\n      headers: Object.assign({ 'Content-Type': 'application/json' },\n        Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},\n        (opcoes && opcoes.headers) || {}),\n    }));\n    const dados = await r.json().catch(() => ({}));\n    if (!r.ok) throw new Error(dados.erro || ('HTTP ' + r.status));\n    return dados;\n  },\n  listar: (tabela) => Transporte.chamar('/api/dados/' + tabela + '?limite=500'),\n  inserir: (tabela, dados) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'insert', dados }) }),\n  atualizar: (tabela, dados, match) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'update', dados, match }) }),\n};\n\n// ===== Dados de demonstração (mesmos fatos do db/seed.sql) usados só\n// enquanto o banco Neon do Dinka02 não existe. Marcados na tela.\nconst DEMO = {\n  lojas: [\n    { id: 1, nome: 'Motos03', tipo: 'loja_propria', url: 'https://e-motos.net.br', plataforma: 'github-pages', estado: 'ativa', observacao: 'Loja principal; produtos promovidos pelo Dinka02.' },\n    { id: 2, nome: 'Kaiross01', tipo: 'loja_propria', url: 'https://kaiross01.linkportal.workers.dev', plataforma: 'cloudflare', estado: 'ativa', observacao: 'Loja própria Pix (Asaas); checkout reserva da contenção.' },\n    { id: 3, nome: 'Logzz02', tipo: 'afiliado', url: 'https://linkportal.github.io/logzz/', plataforma: 'logzz', estado: 'ativa', observacao: 'Venda afiliada paga na entrega, sem aparecer.' },\n    { id: 4, nome: 'InvistaTop01', tipo: 'vitrine', url: 'https://invista.top', plataforma: 'wix', estado: 'ativa', observacao: 'Vitrine de imóveis no Wix.' },\n  ],\n  canais: [\n    ['Casa Prática — Facebook','facebook','redes_sociais','principal','a_criar','Conta/Página nova com dados reais do Renato; 1º post apresentação sem link.'],\n    ['Casa Prática — Instagram','instagram','redes_sociais','principal','a_criar','Mesmo nome Casa Prática; aquecer antes de vender.'],\n    ['Casa Prática — TikTok','tiktok','redes_sociais','principal','a_criar','Vídeo só com as mãos (sem aparecer).'],\n    ['Casa Prática — YouTube','youtube','redes_sociais','reserva','a_criar','Vídeos de uso dos produtos, sem aparecer.'],\n    ['Casa Prática — WhatsApp','whatsapp','redes_sociais','principal','a_criar','Número da loja: decisão aberta (eSIM/chip x virtual).'],\n    ['Casa Prática — E-mail','email','redes_sociais','reserva','a_criar','E-mail da loja separado do pessoal.'],\n    ['Logzz','marketplace','marketplaces','principal','vinculado','Afiliado ativo. Cookie 0 dia: reenviar link no mesmo dia.'],\n    ['Mercado Livre','marketplace','marketplaces','principal','a_vincular','Vincular quando for vender por lá.'],\n    ['Shopee','marketplace','marketplaces','reserva','a_vincular','Sem CNPJ de loja; só com estoque próprio pequeno.'],\n    ['Amazon','marketplace','marketplaces','reserva','a_vincular','A vincular quando fizer sentido.'],\n    ['invista.top (Wix)','site','sites','principal','vinculado','Vitrine Wix do InvistaTop01.'],\n    ['Site Wix 2','site','sites','principal','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 3','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 4','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n  ].map((c, i) => ({ id: i + 1, nome: c[0], tipo: c[1], grupo: c[2], papel: c[3], estado: c[4], observacao: c[5] })),\n  produtos: [\n    { id: 1, nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99, comissao: 56.00,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memgnygdg/oxnro-1-unidade',\n      condicao: 'frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 2, nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: 150, comissao: 67.50,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',\n      condicao: '1 unidade, frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 3, nome: 'Volt R1 (Motos03)', categoria: 'moto elétrica', link_checkout: 'https://e-motos.net.br', fonte: 'motos03', ativo: true },\n  ],\n  publicacoes: [\n    { id: 1, titulo: 'Casa Prática chegou',\n      texto: 'Oi! A Casa Prática é a nossa lojinha de utilidades para o dia a dia: produtos práticos, preço claro e pagamento na entrega quando disponível. Fica por aqui que vem coisa boa.',\n      categoria: 'casa utilidades', estado: 'aguardando_aprovacao', canal_ids: [1, 2] },\n  ],\n  publicacao_canais: [],\n  clientes: [], interacoes: [], pedidos: [], contas: [], estoque: [], contencao_registros: [],\n};\nlet MODO_DEMO = false;\nconst CACHE = {};\n\nasync function carregar(tabela) {\n  try {\n    const linhas = await Transporte.listar(tabela);\n    CACHE[tabela] = Array.isArray(linhas) ? linhas : [];\n    return CACHE[tabela];\n  } catch (e) {\n    MODO_DEMO = true;\n    document.getElementById('selo-modo').hidden = false;\n    CACHE[tabela] = CACHE[tabela] || structuredClone(DEMO[tabela] || []);\n    return CACHE[tabela];\n  }\n}\nasync function gravar(tabela, dados) {\n  if (MODO_DEMO) {\n    dados.id = (CACHE[tabela].length + 1);\n    CACHE[tabela].push(dados);\n    Mensagem.ok('Guardado só nesta demonstração local. Com o banco Dinka02 criado, grava de verdade.');\n    return dados;\n  }\n  const r = await Transporte.inserir(tabela, dados);\n  Mensagem.ok('Salvo.');\n  return Array.isArray(r) ? r[0] : r;\n}\n\n// ===== Objetos: cada um chama a API pelos próprios métodos (padrão VFP).\nconst ObjetoLojas = { listar: () => carregar('lojas'), salvar: (d) => gravar('lojas', d) };\nconst ObjetoCanais = {\n  listar: () => carregar('canais'),\n  porGrupo: async (g) => (await carregar('canais')).filter((c) => c.grupo === g),\n  salvar: (d) => gravar('canais', d),\n};\nconst ObjetoProdutos = { listar: () => carregar('produtos'), salvar: (d) => gravar('produtos', d) };\nconst ObjetoCrm = {\n  clientes: () => carregar('clientes'), salvarCliente: (d) => gravar('clientes', d),\n  interacoes: () => carregar('interacoes'),\n};\nconst ObjetoErp = {\n  pedidos: () => carregar('pedidos'), contas: () => carregar('contas'),\n  estoque: () => carregar('estoque'), salvarConta: (d) => gravar('contas', d),\n};\nconst ObjetoPublicacoes = {\n  listar: () => carregar('publicacoes'),\n  fila: () => carregar('publicacao_canais'),\n  salvar: (d) => gravar('publicacoes', d),\n  async preparar(publicacao, canais) {\n    if (!MODO_DEMO) {\n      try {\n        return await Transporte.chamar('/api/publicacoes/preparar',\n          { method: 'POST', body: JSON.stringify({ publicacao, canais }) });\n      } catch (e) { /* cai para a prévia local abaixo */ }\n    }\n    return { pacotes: canais.map((c) => adaptarLocal(publicacao, c)),\n             problemas_contencao: validarLocal(publicacao, canais) };\n  },\n  async acao(id, acao, corpo) {\n    if (MODO_DEMO) throw new Error('Demonstração local: aprovar/agendar grava só com o banco Dinka02 criado e token Admin.');\n    return Transporte.chamar('/api/publicacoes/' + id + '/' + acao,\n      { method: 'POST', body: JSON.stringify(corpo || {}) });\n  },\n};\n\n// Prévia local da adaptação (espelho de api/orquestrador.cjs).\nconst REGRAS = { facebook:[2000,true,3], instagram:[2200,false,10], tiktok:[2200,false,8],\n  youtube:[5000,true,5], whatsapp:[1000,true,0], email:[5000,true,0],\n  marketplace:[2000,false,0], site:[8000,true,0] };\nfunction adaptarLocal(pub, canal) {\n  const [limite, aceitaLink, maxTags] = REGRAS[canal.tipo] || REGRAS.site;\n  const avisos = [];\n  let texto = String(pub.texto || '').trim();\n  if (pub.preco_checkout != null && pub.preco_checkout !== '') {\n    const preco = 'R$ ' + Number(pub.preco_checkout).toFixed(2).replace('.', ',');\n    if (!texto.includes(preco)) texto += '\\nPreço no checkout: ' + preco +\n      (pub.condicao ? ' — ' + pub.condicao : '');\n  }\n  const aquecendo = ['a_criar', 'aquecendo'].includes(canal.estado);\n  if (pub.link_checkout && aceitaLink && !aquecendo) texto += '\\n' + pub.link_checkout;\n  if (pub.link_checkout && aquecendo) avisos.push('Contenção: canal ' + canal.estado + ' — link de venda retirado.');\n  if (pub.link_checkout && !aceitaLink && canal.tipo !== 'marketplace') {\n    avisos.push('Sem link clicável neste canal: usar \"link na bio\".'); texto += '\\nLink na bio.';\n  }\n  const tags = String(pub.categoria || '').split(/\\s+/).filter((h) => h.length > 2)\n    .slice(0, maxTags).map((h) => '#' + h.toLowerCase());\n  if (tags.length) texto += '\\n' + tags.join(' ');\n  return { canal_nome: canal.nome, canal_tipo: canal.tipo, titulo: pub.titulo,\n    texto: texto.slice(0, limite), estado: 'preparada_sem_postar', avisos };\n}\nfunction validarLocal(pub, canais) {\n  const problemas = [];\n  const texto = (pub.titulo + ' ' + pub.texto).toLowerCase();\n  for (const p of ['emagreça','cura ','milagre','renda garantida','fique rico'])\n    if (texto.includes(p)) problemas.push('Promessa proibida (\"' + p.trim() + '\"): reescreva.');\n  for (const c of canais) {\n    if (c.estado === 'bloqueado') problemas.push('Canal ' + c.nome + ' bloqueado: recorrer e corrigir a causa.');\n    if (c.estado === 'a_criar') problemas.push('Canal ' + c.nome + ' ainda não criado (dados do Renato, clique dele). Pacote fica só preparado.');\n  }\n  return problemas;\n}\n</script>\n<script>\n// ===== Telas\nconst esc = (v) => String(v == null ? '' : v).replace(/[&<>\"']/g,\n  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst moeda = (v) => v == null || v === '' ? '—' :\n  'R$ ' + Number(v).toFixed(2).replace('.', ',');\nfunction seloEstado(estado) {\n  const classe = ['ativa','vinculado','publicada','aprovada','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'\n    : ['aguardando_aprovacao','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'\n    : ['bloqueado','erro','cancelada','limitado'].includes(estado) ? 'e-erro' : 'e-neutro';\n  return '<span class=\"estado ' + classe + '\">' + esc(String(estado || '').replace(/_/g, ' ')) + '</span>';\n}\nfunction tabela(colunas, linhas) {\n  if (!linhas.length) return '<p class=\"explica\">Nada cadastrado ainda.</p>';\n  return '<table><tr>' + colunas.map((c) => '<th>' + esc(c[0]) + '</th>').join('') + '</tr>' +\n    linhas.map((l) => '<tr>' + colunas.map((c) => '<td>' + c[1](l) + '</td>').join('') + '</tr>').join('') +\n    '</table>';\n}\nconst tela = () => document.getElementById('tela');\nfunction cabecalho(titulo, explica) {\n  return '<h2>' + esc(titulo) + '</h2><p class=\"explica\">' + esc(explica) + '</p>';\n}\nfunction ligarFormulario(id, aoEnviar) {\n  document.getElementById(id).onsubmit = async (ev) => {\n    ev.preventDefault();\n    const dados = Object.fromEntries(new FormData(ev.target).entries());\n    try { await aoEnviar(dados); } catch (e) { Mensagem.erro(e.message); }\n  };\n}\n\n\n// ===== Gestão absorvida do Dinka01: financeiro, importações, IA, auditoria.\nconst ObjetoGestao = {\n  financeiro: () => Transporte.chamar('/api/dinka02/financeiro'),\n  salvarTransacao: (d) => Transporte.chamar('/api/dinka02/financeiro',\n    { method: 'POST', body: JSON.stringify(d) }),\n  excluirTransacao: (id) => Transporte.chamar('/api/dinka02/financeiro/' + id,\n    { method: 'DELETE' }),\n  importacoes: () => Transporte.chamar('/api/dinka02/importacoes'),\n  salvarImportacao: (d) => Transporte.chamar('/api/dinka02/importacoes',\n    { method: 'POST', body: JSON.stringify(d) }),\n  avancarImportacao: (id, estado) => Transporte.chamar(\n    '/api/dinka02/importacoes/' + id,\n    { method: 'PUT', body: JSON.stringify({ estado }) }),\n  assistente: (pergunta) => Transporte.chamar('/api/dinka02/assistente',\n    { method: 'POST', body: JSON.stringify({ pergunta }) }),\n  auditoria: () => Transporte.chamar('/api/dinka02/auditoria?limite=200'),\n  backup: () => Transporte.chamar('/api/dinka02/backup'),\n};\nfunction baixar(nome, texto, tipo) {\n  const a = document.createElement('a');\n  a.href = URL.createObjectURL(new Blob([texto], { type: tipo }));\n  a.download = nome; a.click(); URL.revokeObjectURL(a.href);\n}\nfunction precisaToken(titulo, e) {\n  tela().innerHTML = cabecalho(titulo, 'Gestão absorvida do Dinka01.') +\n    '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n}\n\nconst TELAS = {\n  async dashboard() {\n    const [lojas, canais, produtos, pubs] = await Promise.all([\n      ObjetoLojas.listar(), ObjetoCanais.listar(), ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);\n    const aguardando = pubs.filter((p) => p.estado === 'aguardando_aprovacao').length;\n    const vinculados = canais.filter((c) => c.estado === 'vinculado').length;\n    tela().innerHTML = cabecalho('Dashboard',\n      'Suas lojas, canais e publicações num lugar só. O Dinka02 orquestra: ' +\n      'promove os produtos das suas lojas, prepara a publicação uma vez e adapta para cada canal.') +\n      '<div class=\"trava\"><strong>Trava de segurança:</strong> nada é postado sem a sua aprovação. ' +\n      'Mesmo aprovado, o sistema só prepara o pacote de cada canal — postar exige canal vinculado e aprovação por canal.</div>' +\n      '<div class=\"cartoes\">' +\n      [['Lojas orquestradas', lojas.length], ['Canais cadastrados', canais.length],\n       ['Canais vinculados', vinculados], ['Produtos ativos', produtos.filter((p) => p.ativo).length],\n       ['Publicações aguardando aprovação', aguardando],\n       ['Redes Casa Prática a criar', canais.filter((c) => c.estado === 'a_criar').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') +\n      '</div><h3>Próximos passos</h3><ol>' +\n      '<li>Criar o banco Neon próprio do Dinka02 e preencher Configurações A–F (Admin).</li>' +\n      '<li>Criar as contas Casa Prática com seus dados (clique seu) e aquecer sem link de venda.</li>' +\n      '<li>Aprovar a publicação teste já preparada no Orquestrador.</li>' +\n      '<li>Cadastrar os endereços reais dos sites Wix 2, 3 e 4 em Canais.</li></ol>';\n  },\n\n  async lojas() {\n    const lojas = await ObjetoLojas.listar();\n    tela().innerHTML = cabecalho('Lojas',\n      'As lojas que o Dinka02 orquestra. A loja própria fica no centro; fontes de produto são substituíveis.') +\n      tabela([['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>'],\n        ['Tipo', (l) => esc(l.tipo)], ['Endereço', (l) => l.url ? '<a href=\"' + esc(l.url) + '\" target=\"_blank\" rel=\"noopener\">' + esc(l.url) + '</a>' : '—'],\n        ['Plataforma', (l) => esc(l.plataforma)], ['Estado', (l) => seloEstado(l.estado)],\n        ['Observação', (l) => esc(l.observacao)]], lojas) +\n      '<h3>Cadastrar loja</h3><form class=\"grade\" id=\"f-loja\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>loja_propria</option><option>afiliado</option><option>vitrine</option></select></label>' +\n      '<label>Endereço<input name=\"url\" placeholder=\"https://\"></label>' +\n      '<label>Plataforma<input name=\"plataforma\"></label>' +\n      '<div><button class=\"acao\">Salvar loja</button></div></form>';\n    ligarFormulario('f-loja', async (d) => { await ObjetoLojas.salvar(d); TELAS.lojas(); });\n  },\n\n  async marketplaces() {\n    const canais = await ObjetoCanais.porGrupo('marketplaces');\n    tela().innerHTML = cabecalho('Marketplaces',\n      'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +\n      tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Adaptador', (c) => esc(c.adaptador || '—')],\n        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],\n        ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],\n        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +\n      '<h3>Recadastrar credencial do canal (Admin)</h3>' +\n      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +\n      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +\n      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +\n      '<form class=\"grade\" id=\"f-credencial\">' +\n      '<label>Canal<select name=\"canal\"><option value=\"mercadolivre\">Mercado Livre</option><option value=\"nuvemshop\">Nuvemshop</option>' +\n      '<option value=\"bling\">Bling</option><option value=\"wix\">Wix</option><option value=\"shopee\">Shopee (leitura)</option></select></label>' +\n      '<label>Token Admin do Motos03<input name=\"token_motos\" type=\"password\" required></label>' +\n      '<label>ID da loja/site/vendedor<input name=\"site_id\"></label>' +\n      '<label class=\"largo\">Credencial<input name=\"credencial\" type=\"password\" required></label>' +\n      '<div><button class=\"acao\">Salvar credencial criptografada</button> ' +\n      '<button class=\"secundario\" type=\"button\" id=\"testar-canal\">Testar conexão</button></div></form>';\n    const chamarMotos = async (rota, corpo, token) => {\n      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {\n        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },\n        body: JSON.stringify(corpo) });\n      const d = await r.json().catch(() => ({}));\n      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));\n      return d;\n    };\n    ligarFormulario('f-credencial', async (d) => {\n      const r = await chamarMotos('/api/canais/credencial',\n        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);\n      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));\n    });\n    document.getElementById('testar-canal').onclick = async () => {\n      const f = document.getElementById('f-credencial');\n      try {\n        const r = await chamarMotos('/api/invoke/channel-sync',\n          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);\n        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n\n  async produtos() {\n    const [todosProdutos, lojasP, categoriasP] = await Promise.all([\n      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);\n    const fLoja = sessionStorage.getItem('filtro_loja') || '';\n    const fCat = sessionStorage.getItem('filtro_categoria') || '';\n    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';\n    const produtos = todosProdutos.filter((x) =>\n      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&\n      (!fCat || x.categoria === fCat));\n    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();\n    tela().innerHTML = cabecalho('Produtos',\n      'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +\n      '<p><button class=\"acao\" id=\"sincronizar\">Sincronizar produtos e categorias de todas as lojas</button> ' +\n      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +\n      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +\n      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +\n      '<div class=\"linha\"><select id=\"filtro-loja\"><option value=\"\">Todas as lojas</option>' +\n      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +\n      '<select id=\"filtro-categoria\"><option value=\"\">Todas as categorias</option>' +\n      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +\n      '<h3>Categorias por loja/departamento</h3>' + tabela([\n        ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],\n        ['Departamento', (c) => esc(c.departamento || '—')],\n        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +\n      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +\n      tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],\n        ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],\n        ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],\n        ['Condição', (p) => esc(p.condicao)],\n        ['Checkout', (p) => p.link_checkout ? '<a href=\"' + esc(p.link_checkout) + '\" target=\"_blank\" rel=\"noopener\">abrir</a>' : '—']], produtos) +\n      '<h3>Cadastrar produto</h3><form class=\"grade\" id=\"f-produto\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Categoria<input name=\"categoria\"></label>' +\n      '<label>Preço verificado<input name=\"preco\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Comissão verificada<input name=\"comissao\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Fonte<input name=\"fonte\" placeholder=\"motos03, logzz, kaiross01\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<div><button class=\"acao\">Salvar produto</button></div></form>';\n    document.getElementById('sincronizar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');\n        delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };\n    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };\n    ligarFormulario('f-produto', async (d) => {\n      if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;\n      await ObjetoProdutos.salvar(d); TELAS.produtos();\n    });\n  },\n\n  async crm() {\n    const clientes = await ObjetoCrm.clientes();\n    tela().innerHTML = cabecalho('CRM',\n      'Clientes e leads de todos os canais num funil só: lead → conversando → cliente → recorrente.') +\n      tabela([['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)], ['Observação', (c) => esc(c.observacao)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\" placeholder=\"Facebook Casa Prática, Logzz...\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n\n  async erp() {\n    const [pedidos, contas, estoque] = await Promise.all([\n      ObjetoErp.pedidos(), ObjetoErp.contas(), ObjetoErp.estoque()]);\n    const soma = (tipo) => contas.filter((c) => c.tipo === tipo && c.estado === 'aberta')\n      .reduce((s, c) => s + Number(c.valor || 0), 0);\n    tela().innerHTML = cabecalho('ERP básico',\n      'Pedidos, contas a pagar/receber e estoque das lojas orquestradas. Fiscal, PDV e logística entram depois, sem trocar de sistema.') +\n      '<div class=\"cartoes\">' +\n      '<div class=\"cartao\"><div class=\"num\">' + pedidos.length + '</div><div class=\"rot\">Pedidos</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('receber')) + '</div><div class=\"rot\">A receber (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('pagar')) + '</div><div class=\"rot\">A pagar (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + estoque.length + '</div><div class=\"rot\">Itens de estoque</div></div></div>' +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Vencimento', (c) => esc(c.vencimento || '—')], ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>' +\n      '<h3>Pedidos</h3>' + tabela([['Canal', (p) => esc(p.canal)],\n        ['Valor', (p) => moeda(p.valor)], ['Comissão', (p) => moeda(p.comissao)],\n        ['Estado', (p) => seloEstado(p.estado)]], pedidos);\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n};\nObject.assign(TELAS, {\n  async orquestrador() {\n    const [canais, produtos, pubs, fila] = await Promise.all([\n      ObjetoCanais.listar(), ObjetoProdutos.listar(),\n      ObjetoPublicacoes.listar(), ObjetoPublicacoes.fila()]);\n    const nomeCanal = (id) => (canais.find((c) => c.id === id) || {}).nome || ('canal ' + id);\n    tela().innerHTML = cabecalho('Orquestrador de Publicações',\n      'Uma publicação só, adaptada para cada canal: redes sociais, marketplaces e sites. ' +\n      'Agenda, fila e estado por rede — tudo aqui, sem postar em lugar nenhum sem a sua aprovação.') +\n      '<div class=\"trava\"><strong>Sem aprovação, nada sai.</strong> O fluxo é: rascunho → aguardando aprovação → ' +\n      'aprovada → agendada → pacotes preparados por canal (sem postar). Postar de verdade exige canal vinculado ' +\n      'e aprovação por canal. Conta nova (Casa Prática) aquece sem link de venda — contenção integrada.</div>' +\n      '<h3>Nova publicação</h3><form class=\"grade\" id=\"f-pub\">' +\n      '<label>Produto<select name=\"produto_id\" id=\"pub-produto\"><option value=\"\">— sem produto —</option>' +\n      produtos.map((p) => '<option value=\"' + p.id + '\">' + esc(p.nome) + '</option>').join('') + '</select></label>' +\n      '<label>Título<input name=\"titulo\" required></label>' +\n      '<label>Categoria<input name=\"categoria\" placeholder=\"casa utilidades\"></label>' +\n      '<label>Preço do checkout<input name=\"preco_checkout\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Agendar para<input name=\"agendada_para\" type=\"datetime-local\"></label>' +\n      '<label class=\"largo\">Texto<textarea name=\"texto\" required></textarea></label>' +\n      '<fieldset class=\"largo\"><legend>Canais</legend>' +\n      canais.map((c) => '<label style=\"display:inline-block;margin:4px 14px 4px 0\">' +\n        '<input type=\"checkbox\" name=\"canal\" value=\"' + c.id + '\" style=\"width:auto\"> ' +\n        esc(c.nome) + ' ' + seloEstado(c.estado) + '</label>').join('') + '</fieldset>' +\n      '<div class=\"largo\"><button class=\"acao\" type=\"button\" id=\"pub-preparar\">Preparar e ver adaptação por canal</button> ' +\n      '<button class=\"secundario\" type=\"submit\">Salvar como aguardando aprovação</button></div></form>' +\n      '<div id=\"pub-previa\"></div>' +\n      '<h3>Publicações</h3>' + tabela([\n        ['Título', (p) => '<strong>' + esc(p.titulo) + '</strong><br><small>' + esc(p.texto) + '</small>'],\n        ['Estado', (p) => seloEstado(p.estado)],\n        ['Agenda', (p) => esc(p.agendada_para || '—')],\n        ['Ações', (p) => p.estado === 'aguardando_aprovacao'\n          ? '<button class=\"secundario\" data-aprovar=\"' + p.id + '\">Aprovar</button> ' +\n            '<button class=\"secundario\" data-rejeitar=\"' + p.id + '\">Rejeitar</button>'\n          : p.estado === 'aprovada'\n            ? '<button class=\"secundario\" data-agendar=\"' + p.id + '\">Agendar</button> ' +\n              '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>'\n            : p.estado === 'agendada'\n              ? '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>' : '—'],\n      ], pubs) +\n      '<h3>Fila — estado por canal</h3>' + tabela([\n        ['Canal', (f) => esc(nomeCanal(f.canal_id))],\n        ['Estado', (f) => seloEstado(f.estado)],\n        ['Texto adaptado', (f) => '<small>' + esc(f.texto_adaptado) + '</small>'],\n        ['Agenda', (f) => esc(f.agendada_para || '—')],\n      ], fila);\n\n    const lerFormulario = () => {\n      const form = document.getElementById('f-pub');\n      const dados = Object.fromEntries(new FormData(form).entries());\n      dados.canal_ids = [...form.querySelectorAll('input[name=canal]:checked')]\n        .map((i) => Number(i.value));\n      return dados;\n    };\n    document.getElementById('pub-produto').onchange = (ev) => {\n      const p = produtos.find((x) => x.id === Number(ev.target.value));\n      if (!p) return;\n      const form = document.getElementById('f-pub');\n      form.titulo.value = p.nome; form.categoria.value = p.categoria || '';\n      form.preco_checkout.value = p.preco || ''; form.condicao.value = p.condicao || '';\n      form.link_checkout.value = p.link_checkout || '';\n    };\n    document.getElementById('pub-preparar').onclick = async () => {\n      const pub = lerFormulario();\n      const escolhidos = canais.filter((c) => pub.canal_ids.includes(c.id));\n      if (!escolhidos.length) { Mensagem.erro('Escolha pelo menos um canal.'); return; }\n      const r = await ObjetoPublicacoes.preparar(pub, escolhidos);\n      document.getElementById('pub-previa').innerHTML =\n        (r.problemas_contencao.length\n          ? '<div class=\"trava\"><strong>Contenção:</strong><ul>' +\n            r.problemas_contencao.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></div>' : '') +\n        r.pacotes.map((pac) => '<div class=\"pacote\"><strong>' + esc(pac.canal_nome) + '</strong> ' +\n          seloEstado(pac.estado) + '<pre>' + esc(pac.titulo) + '\\n' + esc(pac.texto) + '</pre>' +\n          (pac.avisos || []).map((a) => '<div class=\"aviso\">' + esc(a) + '</div>').join('') + '</div>').join('');\n    };\n    ligarFormulario('f-pub', async () => {\n      const pub = lerFormulario();\n      pub.estado = 'aguardando_aprovacao';\n      if (!pub.produto_id) delete pub.produto_id;\n      if (pub.preco_checkout === '') delete pub.preco_checkout;\n      if (!pub.agendada_para) delete pub.agendada_para;\n      await ObjetoPublicacoes.salvar(pub);\n      Mensagem.ok('Publicação salva aguardando a sua aprovação. Nada foi postado.');\n      TELAS.orquestrador();\n    });\n    tela().querySelectorAll('[data-aprovar]').forEach((b) => b.onclick = async () => {\n      if (!confirm('Aprovar esta publicação? Aprovar não posta nada: só libera preparar os pacotes por canal.')) return;\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.aprovar, 'aprovar', {});\n        Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-rejeitar]').forEach((b) => b.onclick = async () => {\n      const motivo = prompt('Motivo da rejeição (fica registrado):') || '';\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.rejeitar, 'rejeitar', { motivo });\n        Mensagem.ok(r.mensagem); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-agendar]').forEach((b) => b.onclick = async () => {\n      const quando = prompt('Agendar para (AAAA-MM-DDTHH:MM):');\n      if (!quando) return;\n      try { await ObjetoPublicacoes.acao(b.dataset.agendar, 'agendar', { agendada_para: quando });\n        Mensagem.ok('Agendada. Nada postado: monte a fila quando quiser preparar os pacotes.');\n        TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-fila]').forEach((b) => b.onclick = async () => {\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.fila, 'montar-fila', {});\n        Mensagem.ok(r.mensagem || 'Fila preparada sem postar.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n  },\n\n  async canais() {\n    const canais = await ObjetoCanais.listar();\n    const grupo = (g, titulo) => '<h3>' + titulo + '</h3>' + tabela([\n      ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n      ['Tipo', (c) => esc(c.tipo)], ['Papel (contenção)', (c) => esc(c.papel)],\n      ['Estado', (c) => seloEstado(c.estado)], ['Observação', (c) => esc(c.observacao)],\n    ], canais.filter((c) => c.grupo === g));\n    tela().innerHTML = cabecalho('Canais e Contenção',\n      'Inventário vivo dos canais: principal e reserva por tipo, estado de cada um. ' +\n      'Reserva morno e legítimo, com dados reais; se bloquear, estuda-se o motivo, corrige-se a causa e recorre-se pelos canais oficiais — nunca repetir o erro.') +\n      '<div class=\"trava\"><strong>Casa Prática:</strong> nome aprovado. A criação das contas é com os seus dados reais, ' +\n      'clique seu (senha e código nunca no chat). Depois: completar perfil, foto sem rosto, bio, primeiro post de ' +\n      'apresentação sem link, 1 post por dia no início. O orquestrador já prepara tudo sem postar.</div>' +\n      grupo('redes_sociais', 'Redes sociais — Casa Prática') +\n      grupo('marketplaces', 'Marketplaces') +\n      grupo('sites', 'Sites tipo Wix') +\n      '<h3>Cadastrar canal</h3><form class=\"grade\" id=\"f-canal\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>facebook</option><option>instagram</option><option>tiktok</option>' +\n      '<option>youtube</option><option>whatsapp</option><option>email</option><option>marketplace</option><option>site</option></select></label>' +\n      '<label>Grupo<select name=\"grupo\"><option>redes_sociais</option><option>marketplaces</option><option>sites</option></select></label>' +\n      '<label>Papel<select name=\"papel\"><option>principal</option><option>reserva</option></select></label>' +\n      '<label>Endereço/@<input name=\"url\"></label>' +\n      '<div><button class=\"acao\">Salvar canal</button></div></form>';\n    ligarFormulario('f-canal', async (d) => { d.estado = 'a_criar'; await ObjetoCanais.salvar(d); TELAS.canais(); });\n  },\n\n  async admin() {\n    tela().innerHTML = cabecalho('Admin — Configurações',\n      'Chaves A–F deste projeto, uma por vez, cada uma com seu Salvar e seu \"Onde pegar\". ' +\n      'O valor nunca aparece na tela depois de salvo — só \"configurada / não configurada\".') +\n      '<div class=\"chave\"><strong>Token Admin desta sessão</strong>' +\n      '<p><small>Para gravar dados (Admin escreve). Fica só nesta aba do navegador.</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"admin-token\" placeholder=\"Cole o token Admin (letra A)\">' +\n      '<button class=\"acao\" id=\"admin-token-salvar\">Usar nesta sessão</button></div></div>' +\n      '<div id=\"chaves\">Carregando chaves…</div>' +\n      '<p><button class=\"secundario\" id=\"aplicar\">Aplicar nas plataformas (gravar secrets no Cloudflare)</button></p>';\n    document.getElementById('admin-token-salvar').onclick = () => {\n      sessionStorage.setItem('dinka02_admin_token', document.getElementById('admin-token').value.trim());\n      Mensagem.ok('Token guardado nesta sessão. Recarregando as chaves…');\n      TELAS.admin();\n    };\n    const catalogoDemo = [\n      ['A','ADMIN_TOKEN','Token do Admin — a senha que libera gravar dados neste projeto','Você inventa um token forte (só você sabe) e cola aqui'],\n      ['B','DATABASE_URL','Endereço do banco de dados Neon deste projeto','Neon → projeto Dinka02 → Connect → copiar a connection string'],\n      ['C','NEON_API_KEY','Chave da conta Neon — criar/alterar bancos e tabelas','Neon → Account settings → API keys'],\n      ['D','CLOUDFLARE_API_TOKEN','Chave da conta Cloudflare — publicar o site e gravar segredos','Cloudflare → My Profile → API Tokens → Workers Scripts: Edit'],\n      ['E','CLOUDFLARE_ACCOUNT_ID','Número da conta Cloudflare — não é senha','Cloudflare → Workers & Pages → Account ID'],\n      ['F','PASTA_BACKUP','Pasta de backup na sua máquina','Caminho da pasta de backup'],\n    ].map(([letra, nome, rotulo, ondePegar]) => ({ letra, nome, rotulo, ondePegar, configurada: false }));\n    let chaves = catalogoDemo;\n    try {\n      const r = await Transporte.chamar('/api/configurar');\n      chaves = r.chaves;\n    } catch (e) {\n      MODO_DEMO = true; document.getElementById('selo-modo').hidden = false;\n    }\n    document.getElementById('chaves').innerHTML = chaves.map((c) =>\n      '<div class=\"chave\"><strong>' + c.letra + ') ' + esc(c.nome) + '</strong> ' +\n      seloEstado(c.configurada ? 'vinculado' : 'a_criar').replace(/vinculado|a criar/,\n        c.configurada ? 'configurada' : 'não configurada') +\n      '<p>' + esc(c.rotulo) + '<br><small>Onde pegar: ' + esc(c.ondePegar) + '</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"chave-' + c.nome + '\" placeholder=\"Cole o valor da chave ' + c.letra + '\">' +\n      '<button class=\"acao\" data-salvar-chave=\"' + c.nome + '\">Salvar ' + c.letra + '</button></div></div>').join('');\n    tela().querySelectorAll('[data-salvar-chave]').forEach((b) => b.onclick = async () => {\n      const nome = b.dataset.salvarChave;\n      const valor = document.getElementById('chave-' + nome).value.trim();\n      if (!valor) { Mensagem.erro('Cole o valor antes de salvar.'); return; }\n      try {\n        const r = await Transporte.chamar('/api/configurar',\n          { method: 'POST', body: JSON.stringify({ nome, valor }) });\n        Mensagem.ok(r.mensagem || 'Chave salva.'); TELAS.admin();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('aplicar').onclick = async () => {\n      try {\n        const r = await Transporte.chamar('/api/configurar/aplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok(r.mensagem || 'Aplicado.');\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n});\n\nObject.assign(TELAS, {\n  async inbox() {\n    let resumo = null, conversas = [], modelos = [], etiquetas = [];\n    try {\n      [resumo, conversas, modelos, etiquetas] = await Promise.all([\n        Transporte.chamar('/api/inbox/resumo'),\n        Transporte.chamar('/api/inbox/conversas?limite=200' +\n          (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +\n          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '') +\n          (sessionStorage.getItem('inbox_etiqueta') ? '&etiqueta=' + encodeURIComponent(sessionStorage.getItem('inbox_etiqueta')) : '')),\n        Transporte.chamar('/api/inbox/modelos'),\n        Transporte.chamar('/api/inbox/etiquetas')]);\n      conversas = conversas.conversas || conversas;\n      modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;\n    } catch (e) {\n      tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n        'WhatsApp e redes sociais num lugar só.') +\n        '<div class=\"trava\">Para abrir o Inbox, cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const canaisInbox = (resumo && resumo.canais) || [];\n    tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n      'Conversas do WhatsApp e das redes sociais num lugar só. Resposta nasce rascunho e só envia depois da sua aprovação e com canal conectado — nada de disparo em massa.') +\n      '<div class=\"cartoes\">' +\n      [['Contatos', resumo.contatos || 0], ['Conversas', resumo.conversas || 0],\n       ['Não lidas', resumo.nao_lidas || 0], ['Rascunhos', resumo.rascunhos_aguardando_aprovacao || 0],\n       ['Aprovadas sem enviar', resumo.aprovadas_sem_enviar || 0]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Estado por canal</h3>' + tabela([\n        ['Canal', (c) => '<strong>' + esc(c.nome || c.canal) + '</strong>'],\n        ['Estado', (c) => seloEstado(c.estado || (c.conectado ? 'vinculado' : 'a_criar'))],\n        ['O que falta', (c) => esc(c.falta || c.motivo || '—')]], canaisInbox) +\n      '<div class=\"linha\"><input id=\"inbox-busca\" placeholder=\"Buscar contato/conversa\" value=\"' +\n      esc(sessionStorage.getItem('inbox_busca') || '') + '\">' +\n      '<select id=\"inbox-canal\"><option value=\"\">Todos os canais</option>' +\n      ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>\n        '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +\n      '</select><input id=\"inbox-etiqueta\" placeholder=\"Etiqueta\" value=\"' + esc(sessionStorage.getItem('inbox_etiqueta') || '') + '\">' +\n      '<button class=\"acao\" id=\"inbox-buscar\">Buscar</button></div>' +\n      '<div class=\"linha\"><button class=\"secundario\" id=\"inbox-deduplicar\">Deduplicar contatos</button>' +\n      '<button class=\"secundario\" id=\"inbox-modelos-wa\">Modelos WhatsApp padrão</button></div>' +\n      '<h3>Conversas</h3><div id=\"inbox-lista\">' + tabela([\n        ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],\n        ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Não lidas', (c) => c.nao_lidas || 0],\n        ['Etiquetas', (c) => esc((c.etiquetas || []).join(', '))],\n        ['Abrir', (c) => '<button class=\"secundario\" data-conversa=\"' + c.id + '\">Abrir conversa</button>']], conversas) + '</div>' +\n      '<div id=\"inbox-conversa\"></div>' +\n      '<h3>Importar contatos (CSV ou vCard)</h3>' +\n      '<p><small>Importar não envia nada: só cadastra contato e conversa. Cole o conteúdo ou escolha o arquivo.</small></p>' +\n      '<form class=\"grade\" id=\"f-importar\"><label>Formato<select name=\"formato\"><option>csv</option><option>vcard</option></select></label>' +\n      '<label>Arquivo<input type=\"file\" id=\"importar-arquivo\"></label>' +\n      '<label class=\"largo\">Conteúdo<textarea name=\"conteudo\" placeholder=\"nome;telefone;email\"></textarea></label>' +\n      '<div><button class=\"acao\">Importar contatos</button></div></form>' +\n      '<h3>Modelos de resposta</h3>' + tabela([\n        ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],\n        ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +\n      '<form class=\"grade\" id=\"f-modelo\"><label>Nome do modelo<input name=\"nome\" required></label>' +\n      '<label class=\"largo\">Texto (use {{primeiro_nome}})<textarea name=\"texto\" required></textarea></label>' +\n      '<div><button class=\"acao\">Salvar modelo</button></div></form>' +\n      '<h3>Etiquetas</h3><p>' + (etiquetas.map((e) => esc(e.nome)).join(' · ') || 'Nenhuma ainda.') + '</p>' +\n      '<form class=\"grade\" id=\"f-etiqueta\"><label>Nova etiqueta<input name=\"nome\" required></label>' +\n      '<div><button class=\"acao\">Salvar etiqueta</button></div></form>';\n    document.getElementById('inbox-buscar').onclick = () => {\n      sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());\n      sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);\n      sessionStorage.setItem('inbox_etiqueta', document.getElementById('inbox-etiqueta').value.trim());\n      TELAS.inbox();\n    };\n    tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {\n      try {\n        const conv = await Transporte.chamar('/api/inbox/conversa/' + b.dataset.conversa);\n        const msgs = conv.mensagens || [];\n        document.getElementById('inbox-conversa').innerHTML =\n          '<h3>Conversa — ' + esc(conv.contato_nome || conv.nome || '') + ' (' + esc(conv.canal) + ')</h3>' +\n          (msgs.length ? msgs.map((m) => '<div class=\"pacote\"><strong>' + esc(m.direcao) + '</strong> ' +\n            seloEstado(m.estado) + '<pre>' + esc(m.texto) + '</pre>' +\n            (m.estado === 'rascunho'\n              ? '<button class=\"secundario\" data-aprovar-msg=\"' + m.id + '\">Aprovar resposta</button> ' +\n                '<button class=\"secundario\" data-rejeitar-msg=\"' + m.id + '\">Rejeitar</button>' : '') +\n            '</div>').join('') : '<p class=\"explica\">Sem mensagens ainda.</p>') +\n          '<form class=\"grade\" id=\"f-rascunho\"><label class=\"largo\">Resposta (rascunho — aprova antes de enviar)' +\n          '<textarea name=\"texto\" required></textarea></label>' +\n          '<div><button class=\"acao\">Salvar rascunho</button></div></form>';\n        ligarFormulario('f-rascunho', async (d) => {\n          await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',\n            { method: 'POST', body: JSON.stringify(d) });\n          Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');\n          TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-aprovar-msg]').forEach((x) => x.onclick = async () => {\n          const r = await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.aprovarMsg + '/aprovar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok(r.mensagem || 'Aprovada sem enviar (canal ainda não conectado).'); TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-rejeitar-msg]').forEach((x) => x.onclick = async () => {\n          await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.rejeitarMsg + '/rejeitar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok('Rascunho rejeitado.'); TELAS.inbox();\n        });\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('inbox-deduplicar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/deduplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Deduplicação: ' + (r.mesclados || 0) + ' contatos mesclados em ' + (r.grupos || 0) + ' grupos. Nada apagado.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('inbox-modelos-wa').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/modelos/padrao-whatsapp', { method: 'POST', body: '{}' });\n        Mensagem.ok('Modelos WhatsApp: ' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('importar-arquivo').onchange = async (ev) => {\n      const arq = ev.target.files[0]; if (!arq) return;\n      document.querySelector('#f-importar textarea').value = await arq.text();\n      document.querySelector('#f-importar select').value = /\\.vcf$/i.test(arq.name) ? 'vcard' : 'csv';\n    };\n    ligarFormulario('f-importar', async (d) => {\n      const r = await Transporte.chamar('/api/inbox/importar-contatos',\n        { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Importação: ' + (r.novos ?? 0) + ' contatos, ' +\n        (r.atualizados || 0) + ' atualizados, 0 enviados.');\n      TELAS.inbox();\n    });\n    ligarFormulario('f-modelo', async (d) => {\n      await Transporte.chamar('/api/inbox/modelos', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Modelo salvo.'); TELAS.inbox();\n    });\n    ligarFormulario('f-etiqueta', async (d) => {\n      await Transporte.chamar('/api/inbox/etiquetas', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Etiqueta salva.'); TELAS.inbox();\n    });\n  },\n});\n\nObject.assign(TELAS, {\n  async calendario() {\n    let cal, fila;\n    try {\n      [cal, fila] = await Promise.all([\n        Transporte.chamar('/api/publicacoes/calendario?dias=7'),\n        Transporte.chamar('/api/publicacoes/fila')]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('Calendário de publicações', 'Semana, fila por canal e métricas manuais.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('Calendário de publicações',\n      'Grade semanal e fila por canal. Métrica é registro manual do que você viu no canal — nada posta sozinho.') +\n      (cal.grade || []).map((d) => '<h3>' + esc(d.dia || d.data) + '</h3>' +\n        ((d.publicacoes || []).length ? tabela([\n          ['Título', (x) => '<strong>' + esc(x.titulo) + '</strong>'],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Canais', (x) => esc((x.canais || []).map((c) => c.canal_nome || c.nome).join(', '))],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], d.publicacoes)\n          : '<p class=\"explica\">Nada neste dia.</p>')).join('') +\n      '<h3>Fila por canal</h3>' + (fila.por_canal || []).map((g) =>\n        '<h4>' + esc(g.canal_nome) + ' (' + (g.total || 0) + ')</h4>' + tabela([\n          ['Publicação', (x) => esc(x.titulo || x.publicacao_titulo || x.publicacao_id)],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], g.itens || [])).join('') +\n      '<h3>Registrar métrica manual</h3><form class=\"grade\" id=\"f-metrica\">' +\n      '<label>ID da publicação<input name=\"publicacao_id\" type=\"number\" required></label>' +\n      '<label>Visualizações<input name=\"visualizacoes\" type=\"number\" min=\"0\"></label>' +\n      '<label>Cliques<input name=\"cliques\" type=\"number\" min=\"0\"></label>' +\n      '<label>Respostas<input name=\"respostas\" type=\"number\" min=\"0\"></label>' +\n      '<label>Pedidos<input name=\"pedidos\" type=\"number\" min=\"0\"></label>' +\n      '<label>Receita R$<input name=\"receita\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n      '<label class=\"largo\">Observação<input name=\"observacao\"></label>' +\n      '<div><button class=\"acao\">Registrar métrica</button></div></form><div id=\"metricas-lista\"></div>';\n    ligarFormulario('f-metrica', async (d) => {\n      const id = d.publicacao_id; delete d.publicacao_id;\n      await Transporte.chamar('/api/publicacoes/' + id + '/metricas',\n        { method: 'POST', body: JSON.stringify(d) });\n      const r = await Transporte.chamar('/api/publicacoes/' + id + '/metricas');\n      const t = r.totais || {};\n      document.getElementById('metricas-lista').innerHTML =\n        '<p class=\"explica\">Totais da publicação ' + esc(id) + ': ' + (t.visualizacoes || 0) +\n        ' visualizações, ' + (t.cliques || 0) + ' cliques, ' + (t.pedidos || 0) + ' pedidos, ' +\n        moeda(t.receita) + (t.conversao_percentual != null\n          ? ', conversão ' + Number(t.conversao_percentual).toFixed(2).replace('.', ',') + '%' : '') + '.</p>';\n      Mensagem.ok('Métrica registrada.');\n    });\n  },\n  async erp() {\n    let resumo, pedidos, compras, estoque, contas;\n    try {\n      [resumo, pedidos, compras, estoque, contas] = await Promise.all([\n        Transporte.chamar('/api/dinka02/erp/resumo'),\n        Transporte.chamar('/api/dinka02/erp/pedidos?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/compras?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/estoque?limite=200'),\n        ObjetoErp.contas()]);\n      pedidos = pedidos.pedidos || pedidos; compras = compras.compras || compras;\n      estoque = estoque.produtos || estoque.itens || estoque;\n    } catch (e) {\n      tela().innerHTML = cabecalho('ERP', 'Pedidos, compras, estoque e contas.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('ERP — pedidos, compras e estoque reais',\n      'Pedidos e compras sincronizados do Motos03; estoque lido dos produtos. Detalhe do pedido pelo ID na API.') +\n      '<div class=\"cartoes\">' +\n      [['Pedidos', (resumo.totais || {}).pedidos ?? pedidos.length],\n       ['Compras', (resumo.totais || {}).compras ?? compras.length],\n       ['Estoque baixo', (resumo.estoque || {}).estoque_baixo ?? 0],\n       ['Contas abertas', contas.filter((c) => c.estado === 'aberta').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Pedidos (Motos03)</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Cliente', (x) => esc((x.dados && (x.dados.cliente_nome || x.dados.recipient)) || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Data', (x) => esc(String(x.criado_em || '').slice(0, 10))]], pedidos) +\n      '<h3>Compras</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Fornecedor', (x) => esc(x.fornecedor || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Prevista', (x) => esc(String(x.prevista_em || '').slice(0, 10) || '—')]], compras) +\n      '<h3>Estoque</h3>' + tabela([\n        ['Produto', (x) => '<strong>' + esc(x.nome) + '</strong>'],\n        ['Categoria', (x) => esc(x.categoria)],\n        ['Estoque', (x) => x.estoque ?? (x.dados && x.dados.stock) ?? '—'],\n        ['Alerta', (x) => x.alerta ? seloEstado('limitado') + ' ' + esc(x.alerta.replace(/_/g,' ')) : '']], estoque) +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>';\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n  async crm() {\n    let funil, clientes;\n    try {\n      [funil, clientes] = await Promise.all([\n        Transporte.chamar('/api/dinka02/crm/funil'), ObjetoCrm.clientes()]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('CRM', 'Funil a partir dos contatos do Inbox.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const etapas = Object.entries(funil.contagens || {}).map(([etapa, total]) => ({ etapa, total }));\n    tela().innerHTML = cabecalho('CRM — funil dos contatos',\n      'Funil calculado dos contatos/conversas do Inbox e dos pedidos ligados. Cadastrar cliente manual continua abaixo.') +\n      '<div class=\"cartoes\">' + etapas.map((e) =>\n        '<div class=\"cartao\"><div class=\"num\">' + (e.total ?? e.quantidade ?? 0) +\n        '</div><div class=\"rot\">' + esc(e.etapa || e.nome) + '</div></div>').join('') + '</div>' +\n      '<h3>Clientes cadastrados</h3>' + tabela([\n        ['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n});\n\n\nTELAS.financeiro = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.financeiro(); }\n  catch (e) { precisaToken('Financeiro', e); return; }\n  const r = dados.resumo || {};\n  tela().innerHTML = cabecalho('Financeiro',\n    'Fluxo de caixa unificado (absorvido do Dinka01): receitas, despesas, saldo, pendentes e despesas por categoria.') +\n    '<div class=\"cartoes\">' +\n    [['Receitas', moeda(r.receitas)], ['Despesas', moeda(r.despesas)],\n     ['Saldo', moeda(r.saldo)], ['A receber (pendente)', moeda(r.pendente_receber)],\n     ['A pagar (pendente)', moeda(r.pendente_pagar)]]\n      .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n    '<h3>Despesas por categoria</h3>' + tabela([\n      ['Categoria', (x) => esc(x.categoria)], ['Valor', (x) => moeda(x.valor)]],\n      r.despesas_por_categoria || []) +\n    '<h3>Movimentações</h3><p><button class=\"secundario\" id=\"exportar-financeiro\">Exportar CSV</button></p>' +\n    tabela([['Descrição', (x) => '<strong>' + esc(x.descricao) + '</strong><br><small>' + esc(x.conta) + '</small>'],\n      ['Tipo', (x) => seloEstado(x.tipo === 'receita' ? 'ativa' : 'bloqueado') + ' ' + esc(x.tipo)],\n      ['Categoria', (x) => esc(x.categoria)],\n      ['Data', (x) => esc(String(x.data || '').slice(0, 10))],\n      ['Situação', (x) => seloEstado(x.situacao === 'pago' ? 'entregue' : 'aberta') + ' ' + esc(x.situacao)],\n      ['Valor', (x) => (x.tipo === 'receita' ? '+ ' : '− ') + moeda(x.valor)],\n      ['', (x) => '<button class=\"secundario\" data-excluir-transacao=\"' + x.id + '\">Excluir</button>']],\n      dados.transacoes || []) +\n    '<h3>Nova movimentação</h3><form class=\"grade\" id=\"f-transacao\">' +\n    '<label>Descrição<input name=\"descricao\" required></label>' +\n    '<label>Tipo<select name=\"tipo\"><option>receita</option><option>despesa</option></select></label>' +\n    '<label>Categoria<select name=\"categoria\">' +\n      (dados.categorias || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +\n    '<label>Valor R$<input name=\"valor\" type=\"number\" step=\"0.01\" min=\"0\" required></label>' +\n    '<label>Data<input name=\"data\" type=\"date\"></label>' +\n    '<label>Conta<select name=\"conta\">' +\n      (dados.contas || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +\n    '<label>Situação<select name=\"situacao\"><option>pago</option><option>pendente</option></select></label>' +\n    '<div><button class=\"acao\">Salvar movimentação</button></div></form>';\n  ligarFormulario('f-transacao', async (d) => {\n    await ObjetoGestao.salvarTransacao(d);\n    Mensagem.ok('Movimentação registrada.'); TELAS.financeiro();\n  });\n  document.querySelectorAll('[data-excluir-transacao]').forEach((b) => {\n    b.onclick = async () => {\n      try { await ObjetoGestao.excluirTransacao(b.dataset.excluirTransacao);\n        Mensagem.ok('Movimentação excluída.'); TELAS.financeiro();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  });\n  document.getElementById('exportar-financeiro').onclick = () => {\n    const linhas = [['Descrição','Tipo','Categoria','Data','Conta','Situação','Valor']]\n      .concat((dados.transacoes || []).map((x) =>\n        [x.descricao, x.tipo, x.categoria, String(x.data || '').slice(0, 10),\n         x.conta, x.situacao, x.valor]));\n    baixar('dinka02-financeiro.csv',\n      linhas.map((l) => l.map((v) => '\"' + String(v == null ? '' : v).replace(/\"/g, '\"\"') + '\"').join(';')).join('\\n'),\n      'text/csv;charset=utf-8');\n    Mensagem.ok('CSV exportado.');\n  };\n};\nTELAS.importacoes = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.importacoes(); }\n  catch (e) { precisaToken('Importações', e); return; }\n  const r = dados.resumo || {};\n  const rotulo = { em_transito: 'Em trânsito', alfandega: 'Na alfândega',\n    liberado: 'Liberado', entregue: 'Entregue' };\n  tela().innerHTML = cabecalho('Importações',\n    'Cargas, alfândega e custo total (absorvido do Dinka01). Avance a etapa na própria linha.') +\n    '<div class=\"cartoes\">' +\n    [['Cargas ativas', r.ativas || 0], ['Na alfândega', r.na_alfandega || 0],\n     ['Valor em trânsito', moeda(r.valor_em_transito)],\n     ['Impostos estimados', moeda(r.impostos_estimados)]]\n      .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n    tabela([['ID', (x) => '<strong>' + esc(x.identificador) + '</strong>'],\n      ['Fornecedor', (x) => esc(x.fornecedor)], ['Origem', (x) => esc(x.origem)],\n      ['Porto', (x) => esc(x.porto)],\n      ['Previsão', (x) => esc(String(x.previsao || '').slice(0, 10) || '—')],\n      ['Estado', (x) => seloEstado(x.estado === 'entregue' ? 'entregue' : x.estado === 'alfandega' ? 'bloqueado' : 'aberta') + ' ' + esc(rotulo[x.estado] || x.estado)],\n      ['Custo total', (x) => moeda(x.custo_total)],\n      ['Avançar', (x) => '<select data-avancar-importacao=\"' + x.id + '\">' +\n        (dados.estados || []).map((s) => '<option value=\"' + s + '\"' +\n          (s === x.estado ? ' selected' : '') + '>' + esc(rotulo[s] || s) + '</option>').join('') + '</select>']],\n      dados.importacoes || []) +\n    '<h3>Nova importação</h3><form class=\"grade\" id=\"f-importacao\">' +\n    '<label>Identificador<input name=\"identificador\" placeholder=\"IMP-2050\" required></label>' +\n    '<label>Fornecedor<input name=\"fornecedor\" required></label>' +\n    '<label>Origem<input name=\"origem\" placeholder=\"Shenzhen, CN\"></label>' +\n    '<label>Porto de entrada<input name=\"porto\" placeholder=\"Santos, SP\"></label>' +\n    '<label>Valor da carga R$<input name=\"valor_carga\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n    '<label>Impostos e taxas R$<input name=\"impostos\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n    '<label>Itens<input name=\"itens\" type=\"number\" min=\"0\"></label>' +\n    '<label>Previsão de chegada<input name=\"previsao\" type=\"date\"></label>' +\n    '<label>Estado<select name=\"estado\">' +\n      (dados.estados || []).map((s) => '<option value=\"' + s + '\">' + esc(rotulo[s] || s) + '</option>').join('') + '</select></label>' +\n    '<div><button class=\"acao\">Salvar importação</button></div></form>';\n  ligarFormulario('f-importacao', async (d) => {\n    await ObjetoGestao.salvarImportacao(d);\n    Mensagem.ok('Importação cadastrada.'); TELAS.importacoes();\n  });\n  document.querySelectorAll('[data-avancar-importacao]').forEach((s) => {\n    s.onchange = async () => {\n      try { await ObjetoGestao.avancarImportacao(s.dataset.avancarImportacao, s.value);\n        Mensagem.ok('Etapa atualizada.'); TELAS.importacoes();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  });\n};\nTELAS.assistente = async function () {\n  tela().innerHTML = cabecalho('Assistente IA',\n    'Consultas rápidas sobre os dados reais da operação (absorvido do Dinka01). Nenhum número é inventado.') +\n    '<p>' + ['Quais produtos estão com estoque baixo?', 'Resuma meus pedidos',\n      'Como está o financeiro?', 'Quais importações estão ativas?',\n      'Como estão as publicações?']\n      .map((s) => '<button class=\"secundario\" data-pergunta=\"' + esc(s) + '\">' + esc(s) + '</button>').join(' ') + '</p>' +\n    '<form class=\"grade\" id=\"f-assistente\"><label class=\"largo\">Pergunta' +\n    '<input name=\"pergunta\" placeholder=\"Pergunte sobre a sua operação...\" required></label>' +\n    '<div><button class=\"acao\">Perguntar</button></div></form><div id=\"resposta-ia\"></div>';\n  const perguntar = async (pergunta) => {\n    try {\n      const r = await ObjetoGestao.assistente(pergunta);\n      document.getElementById('resposta-ia').innerHTML =\n        '<div class=\"pacote\"><pre>' + esc(r.resposta) + '</pre><small>' +\n        esc(r.aviso || '') + '</small></div>';\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  ligarFormulario('f-assistente', async (d) => perguntar(d.pergunta));\n  document.querySelectorAll('[data-pergunta]').forEach((b) => {\n    b.onclick = () => perguntar(b.dataset.pergunta);\n  });\n};\nTELAS.auditoria = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.auditoria(); }\n  catch (e) { precisaToken('Auditoria', e); return; }\n  tela().innerHTML = cabecalho('Auditoria',\n    'Registro das ações de gestão (financeiro, importações, backup), absorvido do Dinka01.') +\n    '<p><button class=\"acao\" id=\"baixar-backup\">Baixar backup JSON (sem chaves)</button> ' +\n    '<button class=\"secundario\" id=\"exportar-auditoria\">Exportar CSV</button></p>' +\n    tabela([['Quando', (x) => esc(String(x.criado_em || '').slice(0, 19).replace('T', ' '))],\n      ['Ação', (x) => '<strong>' + esc(x.acao) + '</strong>'],\n      ['Detalhe', (x) => esc(x.detalhe)], ['Quem', (x) => esc(x.ator)]],\n      dados.entradas || []);\n  document.getElementById('baixar-backup').onclick = async () => {\n    try {\n      const r = await ObjetoGestao.backup();\n      baixar('dinka02-backup.json', JSON.stringify(r, null, 2), 'application/json');\n      Mensagem.ok('Backup gerado: ' + JSON.stringify(r.contagens));\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  document.getElementById('exportar-auditoria').onclick = () => {\n    const linhas = [['Quando','Ação','Detalhe','Quem']].concat(\n      (dados.entradas || []).map((x) => [x.criado_em, x.acao, x.detalhe, x.ator]));\n    baixar('dinka02-auditoria.csv',\n      linhas.map((l) => l.map((v) => '\"' + String(v == null ? '' : v).replace(/\"/g, '\"\"') + '\"').join(';')).join('\\n'),\n      'text/csv;charset=utf-8');\n    Mensagem.ok('CSV exportado.');\n  };\n};\n\n\nconst MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],\n  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],\n  ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];\nconst menu = document.getElementById('menu');\nmenu.innerHTML = MENU.map(([id, rot]) => '<button data-tela=\"' + id + '\">' + rot + '</button>').join('');\nasync function abrir(id) {\n  menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));\n  try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }\n}\nmenu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset.tela));\nfetch('/api/versao').then((r) => r.json()).then((d) => {\n  if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;\n}).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });\nabrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');\n</script>\n</body>\n</html>\n";
-const __api = __nucleo.criarApi(__config);
+const __config = {"servico":"dinka02","versao":"0.6.0","tabelas":["lojas","canais","produtos","publicacoes","publicacao_canais","clientes","interacoes","pedidos","contas","estoque","contencao_registros","sincronizacoes","categorias","compras","publicacao_metricas","financeiro_transacoes","importacoes","auditoria"],"publicas":["lojas","canais","produtos","categorias"]};
+const __pagina = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Dinka02 — orquestração de lojas, marketplaces e publicações</title>\n<style>\n  :root{--fundo:#0f1420;--painel:#182032;--painel2:#1f2a44;--texto:#eef2f8;--suave:#9fb0c9;\n    --linha:#2b3a5c;--destaque:#ffb020;--ok:#37c978;--erro:#ff6b6b;--info:#4da3ff}\n  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;\n    background:var(--fundo);color:var(--texto)}\n  header{display:flex;gap:12px;align-items:center;padding:14px 20px;background:var(--painel);\n    border-bottom:1px solid var(--linha);flex-wrap:wrap}\n  header h1{font-size:20px;margin:0} header .sub{color:var(--suave);font-size:13px}\n  .selo{background:var(--destaque);color:#1a1200;border-radius:999px;padding:2px 10px;\n    font-size:12px;font-weight:700}\n  .selo.demo{background:var(--info);color:#04182e}\n  main{display:flex;min-height:calc(100vh - 60px)}\n  nav{width:220px;background:var(--painel);border-right:1px solid var(--linha);padding:12px}\n  nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);\n    padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}\n  nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}\n  section{flex:1;padding:20px;max-width:1180px}\n  h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}\n  .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}\n  .cartao{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px}\n  .cartao .num{font-size:30px;font-weight:800;color:var(--destaque)}\n  .cartao .rot{color:var(--suave);font-size:13px}\n  table{width:100%;border-collapse:collapse;background:var(--painel);border-radius:12px;overflow:hidden}\n  th,td{padding:10px 12px;border-bottom:1px solid var(--linha);text-align:left;font-size:14px;vertical-align:top}\n  th{color:var(--suave);font-size:12px;text-transform:uppercase;letter-spacing:.04em}\n  .estado{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}\n  .e-ok{background:#123d26;color:var(--ok)} .e-espera{background:#3d2f08;color:var(--destaque)}\n  .e-erro{background:#3d1414;color:var(--erro)} .e-neutro{background:var(--painel2);color:var(--suave)}\n  form.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;\n    background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin-bottom:16px}\n  label{font-size:13px;color:var(--suave);display:block}\n  input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;\n    border:1px solid var(--linha);background:var(--fundo);color:var(--texto);font-size:14px}\n  textarea{min-height:84px} .largo{grid-column:1/-1}\n  button.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;\n    padding:10px 16px;font-weight:700;cursor:pointer}\n  button.secundario{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);\n    border-radius:8px;padding:8px 12px;cursor:pointer}\n  .trava{background:#2a2105;border:1px solid var(--destaque);border-radius:12px;padding:14px 16px;margin:14px 0}\n  .pacote{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:14px;margin:10px 0}\n  .pacote pre{white-space:pre-wrap;font-family:inherit;margin:8px 0}\n  .aviso{color:var(--destaque);font-size:13px}\n  #mensagem{position:fixed;right:16px;bottom:16px;max-width:520px;border-radius:12px;\n    padding:14px 16px;display:none;z-index:9}\n  #mensagem.ok{background:#123d26;color:#d8ffe9;display:block}\n  #mensagem.erro{background:#3d1414;color:#ffe1e1;display:block}\n  #mensagem .texto{user-select:all;white-space:pre-wrap}\n  .chave{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin:12px 0}\n  .chave .linha{display:flex;gap:10px} .chave input{flex:1}\n  small{color:var(--suave)} a{color:var(--info)}\n  @media(max-width:760px){main{flex-direction:column}nav{width:auto;display:flex;flex-wrap:wrap}\n    nav button{width:auto}}\n</style>\n</head>\n<body>\n<header>\n  <h1>Dinka02</h1>\n  <span class=\"sub\">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>\n  <span class=\"selo\" id=\"selo-versao\">v0.6.0</span>\n  <span class=\"selo demo\" id=\"selo-modo\" hidden>demonstração local — nada gravado, nada postado</span>\n</header>\n<main>\n  <nav id=\"menu\"></nav>\n  <section id=\"tela\"></section>\n</main>\n<div id=\"mensagem\" role=\"status\"></div>\n\n<script>\n'use strict';\n// ===== Mensagens no padrão Renato: erro fica fixo e copiável; sucesso some em 6s.\nconst Mensagem = {\n  mostrar(texto, ok) {\n    const caixa = document.getElementById('mensagem');\n    caixa.className = ok ? 'ok' : 'erro';\n    caixa.innerHTML = '<div class=\"texto\"></div>' +\n      (ok ? '' : '<div style=\"margin-top:8px\"><button class=\"secundario\" id=\"msg-copiar\">Copiar</button> ' +\n        '<button class=\"secundario\" id=\"msg-fechar\">Fechar</button></div>');\n    caixa.querySelector('.texto').textContent = texto;\n    if (ok) setTimeout(() => { caixa.className = ''; caixa.style.display = 'none'; }, 6000);\n    else {\n      caixa.style.display = 'block';\n      document.getElementById('msg-fechar').onclick = () => { caixa.style.display = 'none'; };\n      document.getElementById('msg-copiar').onclick = () => navigator.clipboard.writeText(texto);\n    }\n  },\n  ok: (t) => Mensagem.mostrar(t, true),\n  erro: (t) => Mensagem.mostrar(t, false),\n};\n\n// ===== Transporte: cada objeto chama a API pelos próprios métodos.\nconst Transporte = {\n  token: () => sessionStorage.getItem('dinka02_admin_token') || '',\n  async chamar(caminho, opcoes) {\n    const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {\n      headers: Object.assign({ 'Content-Type': 'application/json',\n        'X-Requested-With': 'XMLHttpRequest' },\n        Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},\n        (opcoes && opcoes.headers) || {}),\n    }));\n    const dados = await r.json().catch(() => ({}));\n    if (!r.ok) throw new Error(dados.erro || ('HTTP ' + r.status));\n    return dados;\n  },\n  listar: (tabela) => Transporte.chamar('/api/dados/' + tabela + '?limite=500'),\n  inserir: (tabela, dados) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'insert', dados }) }),\n  atualizar: (tabela, dados, match) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'update', dados, match }) }),\n};\n\n// ===== Dados de demonstração (mesmos fatos do db/seed.sql) usados só\n// enquanto o banco Neon do Dinka02 não existe. Marcados na tela.\nconst DEMO = {\n  lojas: [\n    { id: 1, nome: 'Motos03', tipo: 'loja_propria', url: 'https://e-motos.net.br', plataforma: 'github-pages', estado: 'ativa', observacao: 'Loja principal; produtos promovidos pelo Dinka02.' },\n    { id: 2, nome: 'Kaiross01', tipo: 'loja_propria', url: 'https://kaiross01.linkportal.workers.dev', plataforma: 'cloudflare', estado: 'ativa', observacao: 'Loja própria Pix (Asaas); checkout reserva da contenção.' },\n    { id: 3, nome: 'Logzz02', tipo: 'afiliado', url: 'https://linkportal.github.io/logzz/', plataforma: 'logzz', estado: 'ativa', observacao: 'Venda afiliada paga na entrega, sem aparecer.' },\n    { id: 4, nome: 'InvistaTop01', tipo: 'vitrine', url: 'https://invista.top', plataforma: 'wix', estado: 'ativa', observacao: 'Vitrine de imóveis no Wix.' },\n  ],\n  canais: [\n    ['Casa Prática — Facebook','facebook','redes_sociais','principal','a_criar','Conta/Página nova com dados reais do Renato; 1º post apresentação sem link.'],\n    ['Casa Prática — Instagram','instagram','redes_sociais','principal','a_criar','Mesmo nome Casa Prática; aquecer antes de vender.'],\n    ['Casa Prática — TikTok','tiktok','redes_sociais','principal','a_criar','Vídeo só com as mãos (sem aparecer).'],\n    ['Casa Prática — YouTube','youtube','redes_sociais','reserva','a_criar','Vídeos de uso dos produtos, sem aparecer.'],\n    ['Casa Prática — WhatsApp','whatsapp','redes_sociais','principal','a_criar','Número da loja: decisão aberta (eSIM/chip x virtual).'],\n    ['Casa Prática — E-mail','email','redes_sociais','reserva','a_criar','E-mail da loja separado do pessoal.'],\n    ['Logzz','marketplace','marketplaces','principal','vinculado','Afiliado ativo. Cookie 0 dia: reenviar link no mesmo dia.'],\n    ['Mercado Livre','marketplace','marketplaces','principal','a_vincular','Vincular quando for vender por lá.'],\n    ['Shopee','marketplace','marketplaces','reserva','a_vincular','Sem CNPJ de loja; só com estoque próprio pequeno.'],\n    ['Amazon','marketplace','marketplaces','reserva','a_vincular','A vincular quando fizer sentido.'],\n    ['invista.top (Wix)','site','sites','principal','vinculado','Vitrine Wix do InvistaTop01.'],\n    ['Site Wix 2','site','sites','principal','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 3','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 4','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n  ].map((c, i) => ({ id: i + 1, nome: c[0], tipo: c[1], grupo: c[2], papel: c[3], estado: c[4], observacao: c[5] })),\n  produtos: [\n    { id: 1, nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99, comissao: 56.00,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memgnygdg/oxnro-1-unidade',\n      condicao: 'frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 2, nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: 150, comissao: 67.50,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',\n      condicao: '1 unidade, frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 3, nome: 'Volt R1 (Motos03)', categoria: 'moto elétrica', link_checkout: 'https://e-motos.net.br', fonte: 'motos03', ativo: true },\n  ],\n  publicacoes: [\n    { id: 1, titulo: 'Casa Prática chegou',\n      texto: 'Oi! A Casa Prática é a nossa lojinha de utilidades para o dia a dia: produtos práticos, preço claro e pagamento na entrega quando disponível. Fica por aqui que vem coisa boa.',\n      categoria: 'casa utilidades', estado: 'aguardando_aprovacao', canal_ids: [1, 2] },\n  ],\n  publicacao_canais: [],\n  clientes: [], interacoes: [], pedidos: [], contas: [], estoque: [], contencao_registros: [],\n};\nlet MODO_DEMO = false;\nconst CACHE = {};\n\nasync function carregar(tabela) {\n  try {\n    const linhas = await Transporte.listar(tabela);\n    CACHE[tabela] = Array.isArray(linhas) ? linhas : [];\n    return CACHE[tabela];\n  } catch (e) {\n    MODO_DEMO = true;\n    document.getElementById('selo-modo').hidden = false;\n    CACHE[tabela] = CACHE[tabela] || structuredClone(DEMO[tabela] || []);\n    return CACHE[tabela];\n  }\n}\nasync function gravar(tabela, dados) {\n  if (MODO_DEMO) {\n    dados.id = (CACHE[tabela].length + 1);\n    CACHE[tabela].push(dados);\n    Mensagem.ok('Guardado só nesta demonstração local. Com o banco Dinka02 criado, grava de verdade.');\n    return dados;\n  }\n  const r = await Transporte.inserir(tabela, dados);\n  Mensagem.ok('Salvo.');\n  return Array.isArray(r) ? r[0] : r;\n}\n\n// ===== Objetos: cada um chama a API pelos próprios métodos (padrão VFP).\nconst ObjetoLojas = { listar: () => carregar('lojas'), salvar: (d) => gravar('lojas', d) };\nconst ObjetoCanais = {\n  listar: () => carregar('canais'),\n  porGrupo: async (g) => (await carregar('canais')).filter((c) => c.grupo === g),\n  salvar: (d) => gravar('canais', d),\n};\nconst ObjetoProdutos = { listar: () => carregar('produtos'), salvar: (d) => gravar('produtos', d) };\nconst ObjetoCrm = {\n  clientes: () => carregar('clientes'), salvarCliente: (d) => gravar('clientes', d),\n  interacoes: () => carregar('interacoes'),\n};\nconst ObjetoErp = {\n  pedidos: () => carregar('pedidos'), contas: () => carregar('contas'),\n  estoque: () => carregar('estoque'), salvarConta: (d) => gravar('contas', d),\n};\nconst ObjetoPublicacoes = {\n  listar: () => carregar('publicacoes'),\n  fila: () => carregar('publicacao_canais'),\n  salvar: (d) => gravar('publicacoes', d),\n  async preparar(publicacao, canais) {\n    if (!MODO_DEMO) {\n      try {\n        return await Transporte.chamar('/api/publicacoes/preparar',\n          { method: 'POST', body: JSON.stringify({ publicacao, canais }) });\n      } catch (e) { /* cai para a prévia local abaixo */ }\n    }\n    return { pacotes: canais.map((c) => adaptarLocal(publicacao, c)),\n             problemas_contencao: validarLocal(publicacao, canais) };\n  },\n  async acao(id, acao, corpo) {\n    if (MODO_DEMO) throw new Error('Demonstração local: aprovar/agendar grava só com o banco Dinka02 criado e token Admin.');\n    return Transporte.chamar('/api/publicacoes/' + id + '/' + acao,\n      { method: 'POST', body: JSON.stringify(corpo || {}) });\n  },\n};\n\n// Prévia local da adaptação (espelho de api/orquestrador.cjs).\nconst REGRAS = { facebook:[2000,true,3], instagram:[2200,false,10], tiktok:[2200,false,8],\n  youtube:[5000,true,5], whatsapp:[1000,true,0], email:[5000,true,0],\n  marketplace:[2000,false,0], site:[8000,true,0] };\nfunction adaptarLocal(pub, canal) {\n  const [limite, aceitaLink, maxTags] = REGRAS[canal.tipo] || REGRAS.site;\n  const avisos = [];\n  let texto = String(pub.texto || '').trim();\n  if (pub.preco_checkout != null && pub.preco_checkout !== '') {\n    const preco = 'R$ ' + Number(pub.preco_checkout).toFixed(2).replace('.', ',');\n    if (!texto.includes(preco)) texto += '\\nPreço no checkout: ' + preco +\n      (pub.condicao ? ' — ' + pub.condicao : '');\n  }\n  const aquecendo = ['a_criar', 'aquecendo'].includes(canal.estado);\n  if (pub.link_checkout && aceitaLink && !aquecendo) texto += '\\n' + pub.link_checkout;\n  if (pub.link_checkout && aquecendo) avisos.push('Contenção: canal ' + canal.estado + ' — link de venda retirado.');\n  if (pub.link_checkout && !aceitaLink && canal.tipo !== 'marketplace') {\n    avisos.push('Sem link clicável neste canal: usar \"link na bio\".'); texto += '\\nLink na bio.';\n  }\n  const tags = String(pub.categoria || '').split(/\\s+/).filter((h) => h.length > 2)\n    .slice(0, maxTags).map((h) => '#' + h.toLowerCase());\n  if (tags.length) texto += '\\n' + tags.join(' ');\n  return { canal_nome: canal.nome, canal_tipo: canal.tipo, titulo: pub.titulo,\n    texto: texto.slice(0, limite), estado: 'preparada_sem_postar', avisos };\n}\nfunction validarLocal(pub, canais) {\n  const problemas = [];\n  const texto = (pub.titulo + ' ' + pub.texto).toLowerCase();\n  for (const p of ['emagreça','cura ','milagre','renda garantida','fique rico'])\n    if (texto.includes(p)) problemas.push('Promessa proibida (\"' + p.trim() + '\"): reescreva.');\n  for (const c of canais) {\n    if (c.estado === 'bloqueado') problemas.push('Canal ' + c.nome + ' bloqueado: recorrer e corrigir a causa.');\n    if (c.estado === 'a_criar') problemas.push('Canal ' + c.nome + ' ainda não criado (dados do Renato, clique dele). Pacote fica só preparado.');\n  }\n  return problemas;\n}\n</script>\n<script>\n// ===== Telas\nconst esc = (v) => String(v == null ? '' : v).replace(/[&<>\"']/g,\n  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst moeda = (v) => v == null || v === '' ? '—' :\n  'R$ ' + Number(v).toFixed(2).replace('.', ',');\nfunction seloEstado(estado) {\n  const classe = ['ativa','vinculado','publicada','aprovada','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'\n    : ['aguardando_aprovacao','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'\n    : ['bloqueado','erro','cancelada','limitado'].includes(estado) ? 'e-erro' : 'e-neutro';\n  return '<span class=\"estado ' + classe + '\">' + esc(String(estado || '').replace(/_/g, ' ')) + '</span>';\n}\nfunction tabela(colunas, linhas) {\n  if (!linhas.length) return '<p class=\"explica\">Nada cadastrado ainda.</p>';\n  return '<table><tr>' + colunas.map((c) => '<th>' + esc(c[0]) + '</th>').join('') + '</tr>' +\n    linhas.map((l) => '<tr>' + colunas.map((c) => '<td>' + c[1](l) + '</td>').join('') + '</tr>').join('') +\n    '</table>';\n}\nconst tela = () => document.getElementById('tela');\nfunction cabecalho(titulo, explica) {\n  return '<h2>' + esc(titulo) + '</h2><p class=\"explica\">' + esc(explica) + '</p>';\n}\nfunction ligarFormulario(id, aoEnviar) {\n  document.getElementById(id).onsubmit = async (ev) => {\n    ev.preventDefault();\n    const dados = Object.fromEntries(new FormData(ev.target).entries());\n    try { await aoEnviar(dados); } catch (e) { Mensagem.erro(e.message); }\n  };\n}\n\n\n// ===== Gestão absorvida do Dinka01: financeiro, importações, IA, auditoria.\nconst ObjetoGestao = {\n  financeiro: () => Transporte.chamar('/api/dinka02/financeiro'),\n  salvarTransacao: (d) => Transporte.chamar('/api/dinka02/financeiro',\n    { method: 'POST', body: JSON.stringify(d) }),\n  excluirTransacao: (id) => Transporte.chamar('/api/dinka02/financeiro/' + id,\n    { method: 'DELETE' }),\n  importacoes: () => Transporte.chamar('/api/dinka02/importacoes'),\n  salvarImportacao: (d) => Transporte.chamar('/api/dinka02/importacoes',\n    { method: 'POST', body: JSON.stringify(d) }),\n  avancarImportacao: (id, estado) => Transporte.chamar(\n    '/api/dinka02/importacoes/' + id,\n    { method: 'PUT', body: JSON.stringify({ estado }) }),\n  assistente: (pergunta) => Transporte.chamar('/api/dinka02/assistente',\n    { method: 'POST', body: JSON.stringify({ pergunta }) }),\n  auditoria: () => Transporte.chamar('/api/dinka02/auditoria?limite=200'),\n  backup: () => Transporte.chamar('/api/dinka02/backup'),\n};\nfunction baixar(nome, texto, tipo) {\n  const a = document.createElement('a');\n  a.href = URL.createObjectURL(new Blob([texto], { type: tipo }));\n  a.download = nome; a.click(); URL.revokeObjectURL(a.href);\n}\nfunction precisaToken(titulo, e) {\n  tela().innerHTML = cabecalho(titulo, 'Gestão absorvida do Dinka01.') +\n    '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n}\n\nconst TELAS = {\n  async dashboard() {\n    const [lojas, canais, produtos, pubs] = await Promise.all([\n      ObjetoLojas.listar(), ObjetoCanais.listar(), ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);\n    const aguardando = pubs.filter((p) => p.estado === 'aguardando_aprovacao').length;\n    const vinculados = canais.filter((c) => c.estado === 'vinculado').length;\n    tela().innerHTML = cabecalho('Dashboard',\n      'Suas lojas, canais e publicações num lugar só. O Dinka02 orquestra: ' +\n      'promove os produtos das suas lojas, prepara a publicação uma vez e adapta para cada canal.') +\n      '<div class=\"trava\"><strong>Trava de segurança:</strong> nada é postado sem a sua aprovação. ' +\n      'Mesmo aprovado, o sistema só prepara o pacote de cada canal — postar exige canal vinculado e aprovação por canal.</div>' +\n      '<div class=\"cartoes\">' +\n      [['Lojas orquestradas', lojas.length], ['Canais cadastrados', canais.length],\n       ['Canais vinculados', vinculados], ['Produtos ativos', produtos.filter((p) => p.ativo).length],\n       ['Publicações aguardando aprovação', aguardando],\n       ['Redes Casa Prática a criar', canais.filter((c) => c.estado === 'a_criar').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') +\n      '</div><h3>Próximos passos</h3><ol>' +\n      '<li>Criar o banco Neon próprio do Dinka02 e preencher Configurações A–F (Admin).</li>' +\n      '<li>Criar as contas Casa Prática com seus dados (clique seu) e aquecer sem link de venda.</li>' +\n      '<li>Aprovar a publicação teste já preparada no Orquestrador.</li>' +\n      '<li>Cadastrar os endereços reais dos sites Wix 2, 3 e 4 em Canais.</li></ol>';\n  },\n\n  async lojas() {\n    const lojas = await ObjetoLojas.listar();\n    tela().innerHTML = cabecalho('Lojas',\n      'As lojas que o Dinka02 orquestra. A loja própria fica no centro; fontes de produto são substituíveis.') +\n      tabela([['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>'],\n        ['Tipo', (l) => esc(l.tipo)], ['Endereço', (l) => l.url ? '<a href=\"' + esc(l.url) + '\" target=\"_blank\" rel=\"noopener\">' + esc(l.url) + '</a>' : '—'],\n        ['Plataforma', (l) => esc(l.plataforma)], ['Estado', (l) => seloEstado(l.estado)],\n        ['Observação', (l) => esc(l.observacao)]], lojas) +\n      '<h3>Cadastrar loja</h3><form class=\"grade\" id=\"f-loja\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>loja_propria</option><option>afiliado</option><option>vitrine</option></select></label>' +\n      '<label>Endereço<input name=\"url\" placeholder=\"https://\"></label>' +\n      '<label>Plataforma<input name=\"plataforma\"></label>' +\n      '<div><button class=\"acao\">Salvar loja</button></div></form>';\n    ligarFormulario('f-loja', async (d) => { await ObjetoLojas.salvar(d); TELAS.lojas(); });\n  },\n\n  async marketplaces() {\n    const canais = await ObjetoCanais.porGrupo('marketplaces');\n    tela().innerHTML = cabecalho('Marketplaces',\n      'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +\n      tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Adaptador', (c) => esc(c.adaptador || '—')],\n        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],\n        ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],\n        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +\n      '<h3>Recadastrar credencial do canal (Admin)</h3>' +\n      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +\n      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +\n      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +\n      '<form class=\"grade\" id=\"f-credencial\">' +\n      '<label>Canal<select name=\"canal\"><option value=\"mercadolivre\">Mercado Livre</option><option value=\"nuvemshop\">Nuvemshop</option>' +\n      '<option value=\"bling\">Bling</option><option value=\"wix\">Wix</option><option value=\"shopee\">Shopee (leitura)</option></select></label>' +\n      '<label>Token Admin do Motos03<input name=\"token_motos\" type=\"password\" required></label>' +\n      '<label>ID da loja/site/vendedor<input name=\"site_id\"></label>' +\n      '<label class=\"largo\">Credencial<input name=\"credencial\" type=\"password\" required></label>' +\n      '<div><button class=\"acao\">Salvar credencial criptografada</button> ' +\n      '<button class=\"secundario\" type=\"button\" id=\"testar-canal\">Testar conexão</button></div></form>';\n    const chamarMotos = async (rota, corpo, token) => {\n      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {\n        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },\n        body: JSON.stringify(corpo) });\n      const d = await r.json().catch(() => ({}));\n      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));\n      return d;\n    };\n    ligarFormulario('f-credencial', async (d) => {\n      const r = await chamarMotos('/api/canais/credencial',\n        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);\n      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));\n    });\n    document.getElementById('testar-canal').onclick = async () => {\n      const f = document.getElementById('f-credencial');\n      try {\n        const r = await chamarMotos('/api/invoke/channel-sync',\n          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);\n        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n\n  async produtos() {\n    const [todosProdutos, lojasP, categoriasP] = await Promise.all([\n      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);\n    const fLoja = sessionStorage.getItem('filtro_loja') || '';\n    const fCat = sessionStorage.getItem('filtro_categoria') || '';\n    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';\n    const produtos = todosProdutos.filter((x) =>\n      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&\n      (!fCat || x.categoria === fCat));\n    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();\n    tela().innerHTML = cabecalho('Produtos',\n      'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +\n      '<p><button class=\"acao\" id=\"sincronizar\">Sincronizar produtos e categorias de todas as lojas</button> ' +\n      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +\n      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +\n      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +\n      '<div class=\"linha\"><select id=\"filtro-loja\"><option value=\"\">Todas as lojas</option>' +\n      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +\n      '<select id=\"filtro-categoria\"><option value=\"\">Todas as categorias</option>' +\n      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +\n      '<h3>Categorias por loja/departamento</h3>' + tabela([\n        ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],\n        ['Departamento', (c) => esc(c.departamento || '—')],\n        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +\n      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +\n      tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],\n        ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],\n        ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],\n        ['Condição', (p) => esc(p.condicao)],\n        ['Checkout', (p) => p.link_checkout ? '<a href=\"' + esc(p.link_checkout) + '\" target=\"_blank\" rel=\"noopener\">abrir</a>' : '—']], produtos) +\n      '<h3>Cadastrar produto</h3><form class=\"grade\" id=\"f-produto\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Categoria<input name=\"categoria\"></label>' +\n      '<label>Preço verificado<input name=\"preco\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Comissão verificada<input name=\"comissao\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Fonte<input name=\"fonte\" placeholder=\"motos03, logzz, kaiross01\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<div><button class=\"acao\">Salvar produto</button></div></form>';\n    document.getElementById('sincronizar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');\n        delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };\n    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };\n    ligarFormulario('f-produto', async (d) => {\n      if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;\n      await ObjetoProdutos.salvar(d); TELAS.produtos();\n    });\n  },\n\n  async crm() {\n    const clientes = await ObjetoCrm.clientes();\n    tela().innerHTML = cabecalho('CRM',\n      'Clientes e leads de todos os canais num funil só: lead → conversando → cliente → recorrente.') +\n      tabela([['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)], ['Observação', (c) => esc(c.observacao)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\" placeholder=\"Facebook Casa Prática, Logzz...\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n\n  async erp() {\n    const [pedidos, contas, estoque] = await Promise.all([\n      ObjetoErp.pedidos(), ObjetoErp.contas(), ObjetoErp.estoque()]);\n    const soma = (tipo) => contas.filter((c) => c.tipo === tipo && c.estado === 'aberta')\n      .reduce((s, c) => s + Number(c.valor || 0), 0);\n    tela().innerHTML = cabecalho('ERP básico',\n      'Pedidos, contas a pagar/receber e estoque das lojas orquestradas. Fiscal, PDV e logística entram depois, sem trocar de sistema.') +\n      '<div class=\"cartoes\">' +\n      '<div class=\"cartao\"><div class=\"num\">' + pedidos.length + '</div><div class=\"rot\">Pedidos</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('receber')) + '</div><div class=\"rot\">A receber (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('pagar')) + '</div><div class=\"rot\">A pagar (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + estoque.length + '</div><div class=\"rot\">Itens de estoque</div></div></div>' +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Vencimento', (c) => esc(c.vencimento || '—')], ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>' +\n      '<h3>Pedidos</h3>' + tabela([['Canal', (p) => esc(p.canal)],\n        ['Valor', (p) => moeda(p.valor)], ['Comissão', (p) => moeda(p.comissao)],\n        ['Estado', (p) => seloEstado(p.estado)]], pedidos);\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n};\nObject.assign(TELAS, {\n  async orquestrador() {\n    const [canais, produtos, pubs, fila] = await Promise.all([\n      ObjetoCanais.listar(), ObjetoProdutos.listar(),\n      ObjetoPublicacoes.listar(), ObjetoPublicacoes.fila()]);\n    const nomeCanal = (id) => (canais.find((c) => c.id === id) || {}).nome || ('canal ' + id);\n    tela().innerHTML = cabecalho('Orquestrador de Publicações',\n      'Uma publicação só, adaptada para cada canal: redes sociais, marketplaces e sites. ' +\n      'Agenda, fila e estado por rede — tudo aqui, sem postar em lugar nenhum sem a sua aprovação.') +\n      '<div class=\"trava\"><strong>Sem aprovação, nada sai.</strong> O fluxo é: rascunho → aguardando aprovação → ' +\n      'aprovada → agendada → pacotes preparados por canal (sem postar). Postar de verdade exige canal vinculado ' +\n      'e aprovação por canal. Conta nova (Casa Prática) aquece sem link de venda — contenção integrada.</div>' +\n      '<h3>Nova publicação</h3><form class=\"grade\" id=\"f-pub\">' +\n      '<label>Produto<select name=\"produto_id\" id=\"pub-produto\"><option value=\"\">— sem produto —</option>' +\n      produtos.map((p) => '<option value=\"' + p.id + '\">' + esc(p.nome) + '</option>').join('') + '</select></label>' +\n      '<label>Título<input name=\"titulo\" required></label>' +\n      '<label>Categoria<input name=\"categoria\" placeholder=\"casa utilidades\"></label>' +\n      '<label>Preço do checkout<input name=\"preco_checkout\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Agendar para<input name=\"agendada_para\" type=\"datetime-local\"></label>' +\n      '<label class=\"largo\">Texto<textarea name=\"texto\" required></textarea></label>' +\n      '<fieldset class=\"largo\"><legend>Canais</legend>' +\n      canais.map((c) => '<label style=\"display:inline-block;margin:4px 14px 4px 0\">' +\n        '<input type=\"checkbox\" name=\"canal\" value=\"' + c.id + '\" style=\"width:auto\"> ' +\n        esc(c.nome) + ' ' + seloEstado(c.estado) + '</label>').join('') + '</fieldset>' +\n      '<div class=\"largo\"><button class=\"acao\" type=\"button\" id=\"pub-preparar\">Preparar e ver adaptação por canal</button> ' +\n      '<button class=\"secundario\" type=\"submit\">Salvar como aguardando aprovação</button></div></form>' +\n      '<div id=\"pub-previa\"></div>' +\n      '<h3>Publicações</h3>' + tabela([\n        ['Título', (p) => '<strong>' + esc(p.titulo) + '</strong><br><small>' + esc(p.texto) + '</small>'],\n        ['Estado', (p) => seloEstado(p.estado)],\n        ['Agenda', (p) => esc(p.agendada_para || '—')],\n        ['Ações', (p) => p.estado === 'aguardando_aprovacao'\n          ? '<button class=\"secundario\" data-aprovar=\"' + p.id + '\">Aprovar</button> ' +\n            '<button class=\"secundario\" data-rejeitar=\"' + p.id + '\">Rejeitar</button>'\n          : p.estado === 'aprovada'\n            ? '<button class=\"secundario\" data-agendar=\"' + p.id + '\">Agendar</button> ' +\n              '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>'\n            : p.estado === 'agendada'\n              ? '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>' : '—'],\n      ], pubs) +\n      '<h3>Fila — estado por canal</h3>' + tabela([\n        ['Canal', (f) => esc(nomeCanal(f.canal_id))],\n        ['Estado', (f) => seloEstado(f.estado)],\n        ['Texto adaptado', (f) => '<small>' + esc(f.texto_adaptado) + '</small>'],\n        ['Agenda', (f) => esc(f.agendada_para || '—')],\n      ], fila);\n\n    const lerFormulario = () => {\n      const form = document.getElementById('f-pub');\n      const dados = Object.fromEntries(new FormData(form).entries());\n      dados.canal_ids = [...form.querySelectorAll('input[name=canal]:checked')]\n        .map((i) => Number(i.value));\n      return dados;\n    };\n    document.getElementById('pub-produto').onchange = (ev) => {\n      const p = produtos.find((x) => x.id === Number(ev.target.value));\n      if (!p) return;\n      const form = document.getElementById('f-pub');\n      form.titulo.value = p.nome; form.categoria.value = p.categoria || '';\n      form.preco_checkout.value = p.preco || ''; form.condicao.value = p.condicao || '';\n      form.link_checkout.value = p.link_checkout || '';\n    };\n    document.getElementById('pub-preparar').onclick = async () => {\n      const pub = lerFormulario();\n      const escolhidos = canais.filter((c) => pub.canal_ids.includes(c.id));\n      if (!escolhidos.length) { Mensagem.erro('Escolha pelo menos um canal.'); return; }\n      const r = await ObjetoPublicacoes.preparar(pub, escolhidos);\n      document.getElementById('pub-previa').innerHTML =\n        (r.problemas_contencao.length\n          ? '<div class=\"trava\"><strong>Contenção:</strong><ul>' +\n            r.problemas_contencao.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></div>' : '') +\n        r.pacotes.map((pac) => '<div class=\"pacote\"><strong>' + esc(pac.canal_nome) + '</strong> ' +\n          seloEstado(pac.estado) + '<pre>' + esc(pac.titulo) + '\\n' + esc(pac.texto) + '</pre>' +\n          (pac.avisos || []).map((a) => '<div class=\"aviso\">' + esc(a) + '</div>').join('') + '</div>').join('');\n    };\n    ligarFormulario('f-pub', async () => {\n      const pub = lerFormulario();\n      pub.estado = 'aguardando_aprovacao';\n      if (!pub.produto_id) delete pub.produto_id;\n      if (pub.preco_checkout === '') delete pub.preco_checkout;\n      if (!pub.agendada_para) delete pub.agendada_para;\n      await ObjetoPublicacoes.salvar(pub);\n      Mensagem.ok('Publicação salva aguardando a sua aprovação. Nada foi postado.');\n      TELAS.orquestrador();\n    });\n    tela().querySelectorAll('[data-aprovar]').forEach((b) => b.onclick = async () => {\n      if (!confirm('Aprovar esta publicação? Aprovar não posta nada: só libera preparar os pacotes por canal.')) return;\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.aprovar, 'aprovar', {});\n        Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-rejeitar]').forEach((b) => b.onclick = async () => {\n      const motivo = prompt('Motivo da rejeição (fica registrado):') || '';\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.rejeitar, 'rejeitar', { motivo });\n        Mensagem.ok(r.mensagem); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-agendar]').forEach((b) => b.onclick = async () => {\n      const quando = prompt('Agendar para (AAAA-MM-DDTHH:MM):');\n      if (!quando) return;\n      try { await ObjetoPublicacoes.acao(b.dataset.agendar, 'agendar', { agendada_para: quando });\n        Mensagem.ok('Agendada. Nada postado: monte a fila quando quiser preparar os pacotes.');\n        TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-fila]').forEach((b) => b.onclick = async () => {\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.fila, 'montar-fila', {});\n        Mensagem.ok(r.mensagem || 'Fila preparada sem postar.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n  },\n\n  async canais() {\n    const canais = await ObjetoCanais.listar();\n    const grupo = (g, titulo) => '<h3>' + titulo + '</h3>' + tabela([\n      ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n      ['Tipo', (c) => esc(c.tipo)], ['Papel (contenção)', (c) => esc(c.papel)],\n      ['Estado', (c) => seloEstado(c.estado)], ['Observação', (c) => esc(c.observacao)],\n    ], canais.filter((c) => c.grupo === g));\n    tela().innerHTML = cabecalho('Canais e Contenção',\n      'Inventário vivo dos canais: principal e reserva por tipo, estado de cada um. ' +\n      'Reserva morno e legítimo, com dados reais; se bloquear, estuda-se o motivo, corrige-se a causa e recorre-se pelos canais oficiais — nunca repetir o erro.') +\n      '<div class=\"trava\"><strong>Casa Prática:</strong> nome aprovado. A criação das contas é com os seus dados reais, ' +\n      'clique seu (senha e código nunca no chat). Depois: completar perfil, foto sem rosto, bio, primeiro post de ' +\n      'apresentação sem link, 1 post por dia no início. O orquestrador já prepara tudo sem postar.</div>' +\n      grupo('redes_sociais', 'Redes sociais — Casa Prática') +\n      grupo('marketplaces', 'Marketplaces') +\n      grupo('sites', 'Sites tipo Wix') +\n      '<h3>Cadastrar canal</h3><form class=\"grade\" id=\"f-canal\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>facebook</option><option>instagram</option><option>tiktok</option>' +\n      '<option>youtube</option><option>whatsapp</option><option>email</option><option>marketplace</option><option>site</option></select></label>' +\n      '<label>Grupo<select name=\"grupo\"><option>redes_sociais</option><option>marketplaces</option><option>sites</option></select></label>' +\n      '<label>Papel<select name=\"papel\"><option>principal</option><option>reserva</option></select></label>' +\n      '<label>Endereço/@<input name=\"url\"></label>' +\n      '<div><button class=\"acao\">Salvar canal</button></div></form>';\n    ligarFormulario('f-canal', async (d) => { d.estado = 'a_criar'; await ObjetoCanais.salvar(d); TELAS.canais(); });\n  },\n\n  async admin() {\n    tela().innerHTML = cabecalho('Admin — Configurações',\n      'Chaves A–F deste projeto, uma por vez, cada uma com seu Salvar e seu \"Onde pegar\". ' +\n      'O valor nunca aparece na tela depois de salvo — só \"configurada / não configurada\".') +\n      '<div class=\"chave\"><strong>Token Admin desta sessão</strong>' +\n      '<p><small>Para gravar dados (Admin escreve). Fica só nesta aba do navegador.</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"admin-token\" placeholder=\"Cole o token Admin (letra A)\">' +\n      '<button class=\"acao\" id=\"admin-token-salvar\">Usar nesta sessão</button></div></div>' +\n      '<div id=\"chaves\">Carregando chaves…</div>' +\n      '<p><button class=\"secundario\" id=\"aplicar\">Aplicar nas plataformas (gravar secrets no Cloudflare)</button></p>';\n    document.getElementById('admin-token-salvar').onclick = () => {\n      sessionStorage.setItem('dinka02_admin_token', document.getElementById('admin-token').value.trim());\n      Mensagem.ok('Token guardado nesta sessão. Recarregando as chaves…');\n      TELAS.admin();\n    };\n    const catalogoDemo = [\n      ['A','ADMIN_TOKEN','Token do Admin — a senha que libera gravar dados neste projeto','Você inventa um token forte (só você sabe) e cola aqui'],\n      ['B','DATABASE_URL','Endereço do banco de dados Neon deste projeto','Neon → projeto Dinka02 → Connect → copiar a connection string'],\n      ['C','NEON_API_KEY','Chave da conta Neon — criar/alterar bancos e tabelas','Neon → Account settings → API keys'],\n      ['D','CLOUDFLARE_API_TOKEN','Chave da conta Cloudflare — publicar o site e gravar segredos','Cloudflare → My Profile → API Tokens → Workers Scripts: Edit'],\n      ['E','CLOUDFLARE_ACCOUNT_ID','Número da conta Cloudflare — não é senha','Cloudflare → Workers & Pages → Account ID'],\n      ['F','PASTA_BACKUP','Pasta de backup na sua máquina','Caminho da pasta de backup'],\n    ].map(([letra, nome, rotulo, ondePegar]) => ({ letra, nome, rotulo, ondePegar, configurada: false }));\n    let chaves = catalogoDemo;\n    try {\n      const r = await Transporte.chamar('/api/configurar');\n      chaves = r.chaves;\n    } catch (e) {\n      MODO_DEMO = true; document.getElementById('selo-modo').hidden = false;\n    }\n    document.getElementById('chaves').innerHTML = chaves.map((c) =>\n      '<div class=\"chave\"><strong>' + c.letra + ') ' + esc(c.nome) + '</strong> ' +\n      seloEstado(c.configurada ? 'vinculado' : 'a_criar').replace(/vinculado|a criar/,\n        c.configurada ? 'configurada' : 'não configurada') +\n      '<p>' + esc(c.rotulo) + '<br><small>Onde pegar: ' + esc(c.ondePegar) + '</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"chave-' + c.nome + '\" placeholder=\"Cole o valor da chave ' + c.letra + '\">' +\n      '<button class=\"acao\" data-salvar-chave=\"' + c.nome + '\">Salvar ' + c.letra + '</button></div></div>').join('');\n    tela().querySelectorAll('[data-salvar-chave]').forEach((b) => b.onclick = async () => {\n      const nome = b.dataset.salvarChave;\n      const valor = document.getElementById('chave-' + nome).value.trim();\n      if (!valor) { Mensagem.erro('Cole o valor antes de salvar.'); return; }\n      try {\n        const r = await Transporte.chamar('/api/configurar',\n          { method: 'POST', body: JSON.stringify({ nome, valor }) });\n        Mensagem.ok(r.mensagem || 'Chave salva.'); TELAS.admin();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('aplicar').onclick = async () => {\n      try {\n        const r = await Transporte.chamar('/api/configurar/aplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok(r.mensagem || 'Aplicado.');\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n});\n\nObject.assign(TELAS, {\n  async inbox() {\n    let resumo = null, conversas = [], modelos = [], etiquetas = [];\n    try {\n      [resumo, conversas, modelos, etiquetas] = await Promise.all([\n        Transporte.chamar('/api/inbox/resumo'),\n        Transporte.chamar('/api/inbox/conversas?limite=200' +\n          (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +\n          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '') +\n          (sessionStorage.getItem('inbox_etiqueta') ? '&etiqueta=' + encodeURIComponent(sessionStorage.getItem('inbox_etiqueta')) : '')),\n        Transporte.chamar('/api/inbox/modelos'),\n        Transporte.chamar('/api/inbox/etiquetas')]);\n      conversas = conversas.conversas || conversas;\n      modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;\n    } catch (e) {\n      tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n        'WhatsApp e redes sociais num lugar só.') +\n        '<div class=\"trava\">Para abrir o Inbox, cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const canaisInbox = (resumo && resumo.canais) || [];\n    tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n      'Conversas do WhatsApp e das redes sociais num lugar só. Resposta nasce rascunho e só envia depois da sua aprovação e com canal conectado — nada de disparo em massa.') +\n      '<div class=\"cartoes\">' +\n      [['Contatos', resumo.contatos || 0], ['Conversas', resumo.conversas || 0],\n       ['Não lidas', resumo.nao_lidas || 0], ['Rascunhos', resumo.rascunhos_aguardando_aprovacao || 0],\n       ['Aprovadas sem enviar', resumo.aprovadas_sem_enviar || 0]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Estado por canal</h3>' + tabela([\n        ['Canal', (c) => '<strong>' + esc(c.nome || c.canal) + '</strong>'],\n        ['Estado', (c) => seloEstado(c.estado || (c.conectado ? 'vinculado' : 'a_criar'))],\n        ['O que falta', (c) => esc(c.falta || c.motivo || '—')]], canaisInbox) +\n      '<div class=\"linha\"><input id=\"inbox-busca\" placeholder=\"Buscar contato/conversa\" value=\"' +\n      esc(sessionStorage.getItem('inbox_busca') || '') + '\">' +\n      '<select id=\"inbox-canal\"><option value=\"\">Todos os canais</option>' +\n      ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>\n        '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +\n      '</select><input id=\"inbox-etiqueta\" placeholder=\"Etiqueta\" value=\"' + esc(sessionStorage.getItem('inbox_etiqueta') || '') + '\">' +\n      '<button class=\"acao\" id=\"inbox-buscar\">Buscar</button></div>' +\n      '<div class=\"linha\"><button class=\"secundario\" id=\"inbox-deduplicar\">Deduplicar contatos</button>' +\n      '<button class=\"secundario\" id=\"inbox-modelos-wa\">Modelos WhatsApp padrão</button></div>' +\n      '<h3>Conversas</h3><div id=\"inbox-lista\">' + tabela([\n        ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],\n        ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Não lidas', (c) => c.nao_lidas || 0],\n        ['Etiquetas', (c) => esc((c.etiquetas || []).join(', '))],\n        ['Abrir', (c) => '<button class=\"secundario\" data-conversa=\"' + c.id + '\">Abrir conversa</button>']], conversas) + '</div>' +\n      '<div id=\"inbox-conversa\"></div>' +\n      '<h3>Importar contatos (CSV ou vCard)</h3>' +\n      '<p><small>Importar não envia nada: só cadastra contato e conversa. Cole o conteúdo ou escolha o arquivo.</small></p>' +\n      '<form class=\"grade\" id=\"f-importar\"><label>Formato<select name=\"formato\"><option>csv</option><option>vcard</option></select></label>' +\n      '<label>Arquivo<input type=\"file\" id=\"importar-arquivo\"></label>' +\n      '<label class=\"largo\">Conteúdo<textarea name=\"conteudo\" placeholder=\"nome;telefone;email\"></textarea></label>' +\n      '<div><button class=\"acao\">Importar contatos</button></div></form>' +\n      '<h3>Modelos de resposta</h3>' + tabela([\n        ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],\n        ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +\n      '<form class=\"grade\" id=\"f-modelo\"><label>Nome do modelo<input name=\"nome\" required></label>' +\n      '<label class=\"largo\">Texto (use {{primeiro_nome}})<textarea name=\"texto\" required></textarea></label>' +\n      '<div><button class=\"acao\">Salvar modelo</button></div></form>' +\n      '<h3>Etiquetas</h3><p>' + (etiquetas.map((e) => esc(e.nome)).join(' · ') || 'Nenhuma ainda.') + '</p>' +\n      '<form class=\"grade\" id=\"f-etiqueta\"><label>Nova etiqueta<input name=\"nome\" required></label>' +\n      '<div><button class=\"acao\">Salvar etiqueta</button></div></form>';\n    document.getElementById('inbox-buscar').onclick = () => {\n      sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());\n      sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);\n      sessionStorage.setItem('inbox_etiqueta', document.getElementById('inbox-etiqueta').value.trim());\n      TELAS.inbox();\n    };\n    tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {\n      try {\n        const conv = await Transporte.chamar('/api/inbox/conversa/' + b.dataset.conversa);\n        const msgs = conv.mensagens || [];\n        document.getElementById('inbox-conversa').innerHTML =\n          '<h3>Conversa — ' + esc(conv.contato_nome || conv.nome || '') + ' (' + esc(conv.canal) + ')</h3>' +\n          (msgs.length ? msgs.map((m) => '<div class=\"pacote\"><strong>' + esc(m.direcao) + '</strong> ' +\n            seloEstado(m.estado) + '<pre>' + esc(m.texto) + '</pre>' +\n            (m.estado === 'rascunho'\n              ? '<button class=\"secundario\" data-aprovar-msg=\"' + m.id + '\">Aprovar resposta</button> ' +\n                '<button class=\"secundario\" data-rejeitar-msg=\"' + m.id + '\">Rejeitar</button>' : '') +\n            '</div>').join('') : '<p class=\"explica\">Sem mensagens ainda.</p>') +\n          '<form class=\"grade\" id=\"f-rascunho\"><label class=\"largo\">Resposta (rascunho — aprova antes de enviar)' +\n          '<textarea name=\"texto\" required></textarea></label>' +\n          '<div><button class=\"acao\">Salvar rascunho</button></div></form>';\n        ligarFormulario('f-rascunho', async (d) => {\n          await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',\n            { method: 'POST', body: JSON.stringify(d) });\n          Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');\n          TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-aprovar-msg]').forEach((x) => x.onclick = async () => {\n          const r = await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.aprovarMsg + '/aprovar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok(r.mensagem || 'Aprovada sem enviar (canal ainda não conectado).'); TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-rejeitar-msg]').forEach((x) => x.onclick = async () => {\n          await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.rejeitarMsg + '/rejeitar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok('Rascunho rejeitado.'); TELAS.inbox();\n        });\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('inbox-deduplicar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/deduplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Deduplicação: ' + (r.mesclados || 0) + ' contatos mesclados em ' + (r.grupos || 0) + ' grupos. Nada apagado.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('inbox-modelos-wa').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/modelos/padrao-whatsapp', { method: 'POST', body: '{}' });\n        Mensagem.ok('Modelos WhatsApp: ' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('importar-arquivo').onchange = async (ev) => {\n      const arq = ev.target.files[0]; if (!arq) return;\n      document.querySelector('#f-importar textarea').value = await arq.text();\n      document.querySelector('#f-importar select').value = /\\.vcf$/i.test(arq.name) ? 'vcard' : 'csv';\n    };\n    ligarFormulario('f-importar', async (d) => {\n      const r = await Transporte.chamar('/api/inbox/importar-contatos',\n        { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Importação: ' + (r.novos ?? 0) + ' contatos, ' +\n        (r.atualizados || 0) + ' atualizados, 0 enviados.');\n      TELAS.inbox();\n    });\n    ligarFormulario('f-modelo', async (d) => {\n      await Transporte.chamar('/api/inbox/modelos', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Modelo salvo.'); TELAS.inbox();\n    });\n    ligarFormulario('f-etiqueta', async (d) => {\n      await Transporte.chamar('/api/inbox/etiquetas', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Etiqueta salva.'); TELAS.inbox();\n    });\n  },\n});\n\nObject.assign(TELAS, {\n  async calendario() {\n    let cal, fila;\n    try {\n      [cal, fila] = await Promise.all([\n        Transporte.chamar('/api/publicacoes/calendario?dias=7'),\n        Transporte.chamar('/api/publicacoes/fila')]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('Calendário de publicações', 'Semana, fila por canal e métricas manuais.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('Calendário de publicações',\n      'Grade semanal e fila por canal. Métrica é registro manual do que você viu no canal — nada posta sozinho.') +\n      (cal.grade || []).map((d) => '<h3>' + esc(d.dia || d.data) + '</h3>' +\n        ((d.publicacoes || []).length ? tabela([\n          ['Título', (x) => '<strong>' + esc(x.titulo) + '</strong>'],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Canais', (x) => esc((x.canais || []).map((c) => c.canal_nome || c.nome).join(', '))],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], d.publicacoes)\n          : '<p class=\"explica\">Nada neste dia.</p>')).join('') +\n      '<h3>Fila por canal</h3>' + (fila.por_canal || []).map((g) =>\n        '<h4>' + esc(g.canal_nome) + ' (' + (g.total || 0) + ')</h4>' + tabela([\n          ['Publicação', (x) => esc(x.titulo || x.publicacao_titulo || x.publicacao_id)],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], g.itens || [])).join('') +\n      '<h3>Registrar métrica manual</h3><form class=\"grade\" id=\"f-metrica\">' +\n      '<label>ID da publicação<input name=\"publicacao_id\" type=\"number\" required></label>' +\n      '<label>Visualizações<input name=\"visualizacoes\" type=\"number\" min=\"0\"></label>' +\n      '<label>Cliques<input name=\"cliques\" type=\"number\" min=\"0\"></label>' +\n      '<label>Respostas<input name=\"respostas\" type=\"number\" min=\"0\"></label>' +\n      '<label>Pedidos<input name=\"pedidos\" type=\"number\" min=\"0\"></label>' +\n      '<label>Receita R$<input name=\"receita\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n      '<label class=\"largo\">Observação<input name=\"observacao\"></label>' +\n      '<div><button class=\"acao\">Registrar métrica</button></div></form><div id=\"metricas-lista\"></div>';\n    ligarFormulario('f-metrica', async (d) => {\n      const id = d.publicacao_id; delete d.publicacao_id;\n      await Transporte.chamar('/api/publicacoes/' + id + '/metricas',\n        { method: 'POST', body: JSON.stringify(d) });\n      const r = await Transporte.chamar('/api/publicacoes/' + id + '/metricas');\n      const t = r.totais || {};\n      document.getElementById('metricas-lista').innerHTML =\n        '<p class=\"explica\">Totais da publicação ' + esc(id) + ': ' + (t.visualizacoes || 0) +\n        ' visualizações, ' + (t.cliques || 0) + ' cliques, ' + (t.pedidos || 0) + ' pedidos, ' +\n        moeda(t.receita) + (t.conversao_percentual != null\n          ? ', conversão ' + Number(t.conversao_percentual).toFixed(2).replace('.', ',') + '%' : '') + '.</p>';\n      Mensagem.ok('Métrica registrada.');\n    });\n  },\n  async erp() {\n    let resumo, pedidos, compras, estoque, contas;\n    try {\n      [resumo, pedidos, compras, estoque, contas] = await Promise.all([\n        Transporte.chamar('/api/dinka02/erp/resumo'),\n        Transporte.chamar('/api/dinka02/erp/pedidos?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/compras?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/estoque?limite=200'),\n        ObjetoErp.contas()]);\n      pedidos = pedidos.pedidos || pedidos; compras = compras.compras || compras;\n      estoque = estoque.produtos || estoque.itens || estoque;\n    } catch (e) {\n      tela().innerHTML = cabecalho('ERP', 'Pedidos, compras, estoque e contas.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('ERP — pedidos, compras e estoque reais',\n      'Pedidos e compras sincronizados do Motos03; estoque lido dos produtos. Detalhe do pedido pelo ID na API.') +\n      '<div class=\"cartoes\">' +\n      [['Pedidos', (resumo.totais || {}).pedidos ?? pedidos.length],\n       ['Compras', (resumo.totais || {}).compras ?? compras.length],\n       ['Estoque baixo', (resumo.estoque || {}).estoque_baixo ?? 0],\n       ['Contas abertas', contas.filter((c) => c.estado === 'aberta').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Pedidos (Motos03)</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Cliente', (x) => esc((x.dados && (x.dados.cliente_nome || x.dados.recipient)) || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Data', (x) => esc(String(x.criado_em || '').slice(0, 10))]], pedidos) +\n      '<h3>Compras</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Fornecedor', (x) => esc(x.fornecedor || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Prevista', (x) => esc(String(x.prevista_em || '').slice(0, 10) || '—')]], compras) +\n      '<h3>Estoque</h3>' + tabela([\n        ['Produto', (x) => '<strong>' + esc(x.nome) + '</strong>'],\n        ['Categoria', (x) => esc(x.categoria)],\n        ['Estoque', (x) => x.estoque ?? (x.dados && x.dados.stock) ?? '—'],\n        ['Alerta', (x) => x.alerta ? seloEstado('limitado') + ' ' + esc(x.alerta.replace(/_/g,' ')) : '']], estoque) +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>';\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n  async crm() {\n    let funil, clientes;\n    try {\n      [funil, clientes] = await Promise.all([\n        Transporte.chamar('/api/dinka02/crm/funil'), ObjetoCrm.clientes()]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('CRM', 'Funil a partir dos contatos do Inbox.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const etapas = Object.entries(funil.contagens || {}).map(([etapa, total]) => ({ etapa, total }));\n    tela().innerHTML = cabecalho('CRM — funil dos contatos',\n      'Funil calculado dos contatos/conversas do Inbox e dos pedidos ligados. Cadastrar cliente manual continua abaixo.') +\n      '<div class=\"cartoes\">' + etapas.map((e) =>\n        '<div class=\"cartao\"><div class=\"num\">' + (e.total ?? e.quantidade ?? 0) +\n        '</div><div class=\"rot\">' + esc(e.etapa || e.nome) + '</div></div>').join('') + '</div>' +\n      '<h3>Clientes cadastrados</h3>' + tabela([\n        ['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n});\n\n\nTELAS.financeiro = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.financeiro(); }\n  catch (e) { precisaToken('Financeiro', e); return; }\n  const r = dados.resumo || {};\n  tela().innerHTML = cabecalho('Financeiro',\n    'Fluxo de caixa unificado (absorvido do Dinka01): receitas, despesas, saldo, pendentes e despesas por categoria.') +\n    '<div class=\"cartoes\">' +\n    [['Receitas', moeda(r.receitas)], ['Despesas', moeda(r.despesas)],\n     ['Saldo', moeda(r.saldo)], ['A receber (pendente)', moeda(r.pendente_receber)],\n     ['A pagar (pendente)', moeda(r.pendente_pagar)]]\n      .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n    '<h3>Despesas por categoria</h3>' + tabela([\n      ['Categoria', (x) => esc(x.categoria)], ['Valor', (x) => moeda(x.valor)]],\n      r.despesas_por_categoria || []) +\n    '<h3>Movimentações</h3><p><button class=\"secundario\" id=\"exportar-financeiro\">Exportar CSV</button></p>' +\n    tabela([['Descrição', (x) => '<strong>' + esc(x.descricao) + '</strong><br><small>' + esc(x.conta) + '</small>'],\n      ['Tipo', (x) => seloEstado(x.tipo === 'receita' ? 'ativa' : 'bloqueado') + ' ' + esc(x.tipo)],\n      ['Categoria', (x) => esc(x.categoria)],\n      ['Data', (x) => esc(String(x.data || '').slice(0, 10))],\n      ['Situação', (x) => seloEstado(x.situacao === 'pago' ? 'entregue' : 'aberta') + ' ' + esc(x.situacao)],\n      ['Valor', (x) => (x.tipo === 'receita' ? '+ ' : '− ') + moeda(x.valor)],\n      ['', (x) => '<button class=\"secundario\" data-excluir-transacao=\"' + x.id + '\">Excluir</button>']],\n      dados.transacoes || []) +\n    '<h3>Nova movimentação</h3><form class=\"grade\" id=\"f-transacao\">' +\n    '<label>Descrição<input name=\"descricao\" required></label>' +\n    '<label>Tipo<select name=\"tipo\"><option>receita</option><option>despesa</option></select></label>' +\n    '<label>Categoria<select name=\"categoria\">' +\n      (dados.categorias || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +\n    '<label>Valor R$<input name=\"valor\" type=\"number\" step=\"0.01\" min=\"0\" required></label>' +\n    '<label>Data<input name=\"data\" type=\"date\"></label>' +\n    '<label>Conta<select name=\"conta\">' +\n      (dados.contas || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +\n    '<label>Situação<select name=\"situacao\"><option>pago</option><option>pendente</option></select></label>' +\n    '<div><button class=\"acao\">Salvar movimentação</button></div></form>';\n  ligarFormulario('f-transacao', async (d) => {\n    await ObjetoGestao.salvarTransacao(d);\n    Mensagem.ok('Movimentação registrada.'); TELAS.financeiro();\n  });\n  document.querySelectorAll('[data-excluir-transacao]').forEach((b) => {\n    b.onclick = async () => {\n      try { await ObjetoGestao.excluirTransacao(b.dataset.excluirTransacao);\n        Mensagem.ok('Movimentação excluída.'); TELAS.financeiro();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  });\n  document.getElementById('exportar-financeiro').onclick = () => {\n    const linhas = [['Descrição','Tipo','Categoria','Data','Conta','Situação','Valor']]\n      .concat((dados.transacoes || []).map((x) =>\n        [x.descricao, x.tipo, x.categoria, String(x.data || '').slice(0, 10),\n         x.conta, x.situacao, x.valor]));\n    baixar('dinka02-financeiro.csv',\n      linhas.map((l) => l.map((v) => '\"' + String(v == null ? '' : v).replace(/\"/g, '\"\"') + '\"').join(';')).join('\\n'),\n      'text/csv;charset=utf-8');\n    Mensagem.ok('CSV exportado.');\n  };\n};\nTELAS.importacoes = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.importacoes(); }\n  catch (e) { precisaToken('Importações', e); return; }\n  const r = dados.resumo || {};\n  const rotulo = { em_transito: 'Em trânsito', alfandega: 'Na alfândega',\n    liberado: 'Liberado', entregue: 'Entregue' };\n  tela().innerHTML = cabecalho('Importações',\n    'Cargas, alfândega e custo total (absorvido do Dinka01). Avance a etapa na própria linha.') +\n    '<div class=\"cartoes\">' +\n    [['Cargas ativas', r.ativas || 0], ['Na alfândega', r.na_alfandega || 0],\n     ['Valor em trânsito', moeda(r.valor_em_transito)],\n     ['Impostos estimados', moeda(r.impostos_estimados)]]\n      .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n    tabela([['ID', (x) => '<strong>' + esc(x.identificador) + '</strong>'],\n      ['Fornecedor', (x) => esc(x.fornecedor)], ['Origem', (x) => esc(x.origem)],\n      ['Porto', (x) => esc(x.porto)],\n      ['Previsão', (x) => esc(String(x.previsao || '').slice(0, 10) || '—')],\n      ['Estado', (x) => seloEstado(x.estado === 'entregue' ? 'entregue' : x.estado === 'alfandega' ? 'bloqueado' : 'aberta') + ' ' + esc(rotulo[x.estado] || x.estado)],\n      ['Custo total', (x) => moeda(x.custo_total)],\n      ['Avançar', (x) => '<select data-avancar-importacao=\"' + x.id + '\">' +\n        (dados.estados || []).map((s) => '<option value=\"' + s + '\"' +\n          (s === x.estado ? ' selected' : '') + '>' + esc(rotulo[s] || s) + '</option>').join('') + '</select>']],\n      dados.importacoes || []) +\n    '<h3>Nova importação</h3><form class=\"grade\" id=\"f-importacao\">' +\n    '<label>Identificador<input name=\"identificador\" placeholder=\"IMP-2050\" required></label>' +\n    '<label>Fornecedor<input name=\"fornecedor\" required></label>' +\n    '<label>Origem<input name=\"origem\" placeholder=\"Shenzhen, CN\"></label>' +\n    '<label>Porto de entrada<input name=\"porto\" placeholder=\"Santos, SP\"></label>' +\n    '<label>Valor da carga R$<input name=\"valor_carga\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n    '<label>Impostos e taxas R$<input name=\"impostos\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n    '<label>Itens<input name=\"itens\" type=\"number\" min=\"0\"></label>' +\n    '<label>Previsão de chegada<input name=\"previsao\" type=\"date\"></label>' +\n    '<label>Estado<select name=\"estado\">' +\n      (dados.estados || []).map((s) => '<option value=\"' + s + '\">' + esc(rotulo[s] || s) + '</option>').join('') + '</select></label>' +\n    '<div><button class=\"acao\">Salvar importação</button></div></form>';\n  ligarFormulario('f-importacao', async (d) => {\n    await ObjetoGestao.salvarImportacao(d);\n    Mensagem.ok('Importação cadastrada.'); TELAS.importacoes();\n  });\n  document.querySelectorAll('[data-avancar-importacao]').forEach((s) => {\n    s.onchange = async () => {\n      try { await ObjetoGestao.avancarImportacao(s.dataset.avancarImportacao, s.value);\n        Mensagem.ok('Etapa atualizada.'); TELAS.importacoes();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  });\n};\nTELAS.assistente = async function () {\n  tela().innerHTML = cabecalho('Assistente IA',\n    'Consultas rápidas sobre os dados reais da operação (absorvido do Dinka01). Nenhum número é inventado.') +\n    '<p>' + ['Quais produtos estão com estoque baixo?', 'Resuma meus pedidos',\n      'Como está o financeiro?', 'Quais importações estão ativas?',\n      'Como estão as publicações?']\n      .map((s) => '<button class=\"secundario\" data-pergunta=\"' + esc(s) + '\">' + esc(s) + '</button>').join(' ') + '</p>' +\n    '<form class=\"grade\" id=\"f-assistente\"><label class=\"largo\">Pergunta' +\n    '<input name=\"pergunta\" placeholder=\"Pergunte sobre a sua operação...\" required></label>' +\n    '<div><button class=\"acao\">Perguntar</button></div></form><div id=\"resposta-ia\"></div>';\n  const perguntar = async (pergunta) => {\n    try {\n      const r = await ObjetoGestao.assistente(pergunta);\n      document.getElementById('resposta-ia').innerHTML =\n        '<div class=\"pacote\"><pre>' + esc(r.resposta) + '</pre><small>' +\n        esc(r.aviso || '') + '</small></div>';\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  ligarFormulario('f-assistente', async (d) => perguntar(d.pergunta));\n  document.querySelectorAll('[data-pergunta]').forEach((b) => {\n    b.onclick = () => perguntar(b.dataset.pergunta);\n  });\n};\nTELAS.auditoria = async function () {\n  let dados;\n  try { dados = await ObjetoGestao.auditoria(); }\n  catch (e) { precisaToken('Auditoria', e); return; }\n  tela().innerHTML = cabecalho('Auditoria',\n    'Registro das ações de gestão (financeiro, importações, backup), absorvido do Dinka01.') +\n    '<p><button class=\"acao\" id=\"baixar-backup\">Baixar backup JSON (sem chaves)</button> ' +\n    '<button class=\"secundario\" id=\"exportar-auditoria\">Exportar CSV</button></p>' +\n    tabela([['Quando', (x) => esc(String(x.criado_em || '').slice(0, 19).replace('T', ' '))],\n      ['Ação', (x) => '<strong>' + esc(x.acao) + '</strong>'],\n      ['Detalhe', (x) => esc(x.detalhe)], ['Quem', (x) => esc(x.ator)]],\n      dados.entradas || []);\n  document.getElementById('baixar-backup').onclick = async () => {\n    try {\n      const r = await ObjetoGestao.backup();\n      baixar('dinka02-backup.json', JSON.stringify(r, null, 2), 'application/json');\n      Mensagem.ok('Backup gerado: ' + JSON.stringify(r.contagens));\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  document.getElementById('exportar-auditoria').onclick = () => {\n    const linhas = [['Quando','Ação','Detalhe','Quem']].concat(\n      (dados.entradas || []).map((x) => [x.criado_em, x.acao, x.detalhe, x.ator]));\n    baixar('dinka02-auditoria.csv',\n      linhas.map((l) => l.map((v) => '\"' + String(v == null ? '' : v).replace(/\"/g, '\"\"') + '\"').join(';')).join('\\n'),\n      'text/csv;charset=utf-8');\n    Mensagem.ok('CSV exportado.');\n  };\n};\n\n\n// ===== Absorção final do Dinka01: conta, marca, atalhos, notificações,\n// CRUD manual (vendas/compras/categorias/contatos).\nconst ObjetoConta = {\n  chamar: (caminho, metodo, corpo) => Transporte.chamar(caminho,\n    { method: metodo || 'GET',\n      body: corpo === undefined ? undefined : JSON.stringify(corpo) }),\n  marca: () => ObjetoConta.chamar('/api/dinka02/marca'),\n  salvarMarca: (d) => ObjetoConta.chamar('/api/dinka02/marca', 'PUT', d),\n  me: () => ObjetoConta.chamar('/api/dinka02/me'),\n  login: (d) => ObjetoConta.chamar('/api/dinka02/login', 'POST', d),\n  logout: () => ObjetoConta.chamar('/api/dinka02/logout', 'POST', {}),\n  redefinirSenha: (d) => ObjetoConta.chamar('/api/dinka02/redefinir-senha', 'POST', d),\n  trocarSenha: (d) => ObjetoConta.chamar('/api/dinka02/trocar-senha', 'POST', d),\n  usuarios: () => ObjetoConta.chamar('/api/dinka02/usuarios'),\n  salvarUsuario: (d, id) => ObjetoConta.chamar(\n    '/api/dinka02/usuarios' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', d),\n  excluirUsuario: (id) => ObjetoConta.chamar('/api/dinka02/usuarios/' + id, 'DELETE'),\n  configuracoes: () => ObjetoConta.chamar('/api/dinka02/configuracoes'),\n  salvarConfiguracoes: (d) => ObjetoConta.chamar('/api/dinka02/configuracoes', 'PUT', d),\n  atalhos: () => ObjetoConta.chamar('/api/dinka02/atalhos'),\n  salvarAtalhos: (lista) => ObjetoConta.chamar('/api/dinka02/atalhos', 'PUT',\n    { atalhos: lista }),\n  notificacoes: () => ObjetoConta.chamar('/api/dinka02/notificacoes'),\n  marcarTodasLidas: () => ObjetoConta.chamar(\n    '/api/dinka02/notificacoes/marcar-todas-lidas', 'POST', {}),\n  manual: (recurso) => ObjetoConta.chamar('/api/dinka02/manual/' + recurso),\n  salvarManual: (recurso, d, id) => ObjetoConta.chamar(\n    '/api/dinka02/manual/' + recurso + (id ? '/' + id : ''),\n    id ? 'PUT' : 'POST', d),\n  excluirManual: (recurso, id) => ObjetoConta.chamar(\n    '/api/dinka02/manual/' + recurso + '/' + id, 'DELETE'),\n};\nasync function aplicarMarca() {\n  try {\n    const { marca } = await ObjetoConta.marca();\n    if (!marca) return;\n    document.getElementById('marca-nome').textContent =\n      marca.sigla + ' · ' + marca.nome;\n    document.getElementById('marca-slogan').textContent = marca.slogan || '';\n    document.title = marca.nome_completo || marca.nome;\n    if (marca.cor) document.documentElement.style\n      .setProperty('--destaque', marca.cor);\n  } catch (e) { /* marca padrão da página */ }\n}\nasync function atualizarCabecalhoConta() {\n  try {\n    const me = await ObjetoConta.me();\n    document.getElementById('usuario-atual').textContent = me.usuario\n      ? me.usuario.nome + ' (' + me.usuario.perfil + ')'\n      : (me.token_admin ? 'Admin (token)' : '');\n  } catch (e) { /* sem login */ }\n  try {\n    const n = await ObjetoConta.notificacoes();\n    document.getElementById('botao-notificacoes').textContent =\n      'Notificações' + (n.nao_lidas ? ' (' + n.nao_lidas + ')' : '');\n  } catch (e) { /* exige login/token */ }\n}\nfunction blocoManual(titulo, recurso, linhas, colunas, campos, ehManual, preencher) {\n  const formId = 'f-manual-' + recurso;\n  return '<h3>' + esc(titulo) + '</h3>' + tabela(colunas.concat([['Ações',\n    (x) => ehManual(x)\n      ? '<button class=\"secundario\" data-editar-' + recurso + '=\"' + x.id +\n        '\">Editar</button> <button class=\"secundario\" data-excluir-' +\n        recurso + '=\"' + x.id + '\">Excluir</button>'\n      : '<small>sincronizado</small>']]), linhas) +\n    '<form class=\"grade\" id=\"' + formId + '\"><input type=\"hidden\" name=\"id\">' +\n    campos + '<div><button class=\"acao\">Salvar</button></div></form>';\n}\nfunction ligarManual(recurso, linhas, preencher) {\n  const form = document.getElementById('f-manual-' + recurso);\n  form.onsubmit = async (ev) => {\n    ev.preventDefault();\n    const dados = Object.fromEntries(new FormData(form).entries());\n    const id = dados.id; delete dados.id;\n    try {\n      await ObjetoConta.salvarManual(recurso, dados, id || null);\n      Mensagem.ok('Salvo.'); TELAS.manual();\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  tela().querySelectorAll('[data-editar-' + recurso + ']').forEach((b) => {\n    b.onclick = () => {\n      const linha = linhas.find((x) => String(x.id) === b.dataset['editar' +\n        recurso[0].toUpperCase() + recurso.slice(1)]);\n      if (!linha) return;\n      const valores = preencher(linha);\n      for (const [nome, valor] of Object.entries(valores))\n        if (form.elements[nome]) form.elements[nome].value = valor == null ? '' : valor;\n      form.scrollIntoView({ behavior: 'smooth' });\n    };\n  });\n  tela().querySelectorAll('[data-excluir-' + recurso + ']').forEach((b) => {\n    b.onclick = async () => {\n      if (!confirm('Excluir este registro manual?')) return;\n      try { await ObjetoConta.excluirManual(recurso,\n          b.dataset['excluir' + recurso[0].toUpperCase() + recurso.slice(1)]);\n        Mensagem.ok('Excluído.'); TELAS.manual();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  });\n}\nTELAS.manual = async function () {\n  let vendas, compras, categorias, contatos;\n  try {\n    [vendas, compras, categorias, contatos] = await Promise.all([\n      ObjetoConta.manual('vendas'), ObjetoConta.manual('compras'),\n      ObjetoConta.manual('categorias'), ObjetoConta.manual('contatos')]);\n  } catch (e) { precisaToken('Vendas e Compras (manual)', e); return; }\n  const opcoes = (lista) => lista.map((x) => '<option>' + x + '</option>').join('');\n  tela().innerHTML = cabecalho('Vendas, compras, categorias e contatos (manual)',\n    'CRUD manual absorvido do Dinka01, sobre as mesmas tabelas do ERP/CRM. ' +\n    'Registro sincronizado de loja aparece, mas só é editado na loja de origem. ' +\n    'Compra manual recebida soma no estoque uma única vez.') +\n    blocoManual('Vendas — total manual ' + moeda(vendas.total_manual), 'vendas',\n      vendas.vendas || [],\n      [['Cliente', (x) => '<strong>' + esc((x.dados || {}).cliente_nome || '—') + '</strong>'],\n       ['Canal', (x) => esc(x.canal)], ['Valor', (x) => moeda(x.valor)],\n       ['Estado', (x) => seloEstado(x.estado)], ['Fonte', (x) => esc(x.fonte || 'manual')]],\n      '<label>Cliente<input name=\"cliente_nome\" required></label>' +\n      '<label>Canal<input name=\"canal\" placeholder=\"whatsapp, loja própria\"></label>' +\n      '<label>Valor R$<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Comissão R$<input name=\"comissao\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Pagamento<input name=\"pagamento\" placeholder=\"Pix, cartão, na entrega\"></label>' +\n      '<label>Quantidade<input name=\"quantidade\" type=\"number\" min=\"1\" value=\"1\"></label>' +\n      '<label>Estado<select name=\"estado\">' + opcoes(vendas.estados || []) + '</select></label>',\n      (x) => x.fonte === 'manual') +\n    blocoManual('Compras', 'compras', compras.compras || [],\n      [['Fornecedor', (x) => '<strong>' + esc(x.fornecedor) + '</strong>'],\n       ['Produto', (x) => esc((x.dados || {}).produto_nome || '—')],\n       ['Qtd', (x) => (x.dados || {}).quantidade || '—'],\n       ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n       ['Fonte', (x) => esc(x.fonte || 'manual')]],\n      '<label>Fornecedor<input name=\"fornecedor\" required></label>' +\n      '<label>Produto (nome)<input name=\"produto_nome\"></label>' +\n      '<label>ID do produto (estoque)<input name=\"produto_id\" type=\"number\"></label>' +\n      '<label>Quantidade<input name=\"quantidade\" type=\"number\" min=\"1\" value=\"1\"></label>' +\n      '<label>Custo unitário R$<input name=\"custo_unitario\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Valor total R$<input name=\"valor\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Previsão<input name=\"prevista_em\" type=\"date\"></label>' +\n      '<label>Estado<select name=\"estado\">' + opcoes(compras.estados || []) + '</select></label>',\n      (x) => x.fonte === 'manual') +\n    blocoManual('Categorias', 'categorias', categorias.categorias || [],\n      [['Categoria', (x) => '<strong>' + esc(x.nome) + '</strong>'],\n       ['Departamento', (x) => esc(x.departamento || '—')],\n       ['Fonte', (x) => esc(x.fonte)], ['Ativa', (x) => x.ativo ? 'sim' : 'não']],\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Departamento<input name=\"departamento\"></label>' +\n      '<label>Categoria pai<input name=\"pai\"></label>' +\n      '<label>Cor<input name=\"cor\" type=\"color\" value=\"#ffb020\"></label>',\n      (x) => x.fonte === 'manual') +\n    blocoManual('Contatos (CRM/Inbox)', 'contatos', contatos.contatos || [],\n      [['Nome', (x) => '<strong>' + esc(x.nome) + '</strong>'],\n       ['Telefone', (x) => esc(x.telefone || '—')],\n       ['E-mail', (x) => esc(x.email || '—')],\n       ['Tipo', (x) => esc((x.dados || {}).tipo || '—')],\n       ['Origem', (x) => esc(x.origem || x.canal)]],\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Telefone/WhatsApp<input name=\"telefone\"></label>' +\n      '<label>E-mail<input name=\"email\" type=\"email\"></label>' +\n      '<label>Empresa<input name=\"empresa\"></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>Cliente</option><option>Lead</option>' +\n      '<option>Fornecedor</option></select></label>' +\n      '<label>Cidade/UF<input name=\"cidade\"></label>' +\n      '<label>Tags<input name=\"tags\" placeholder=\"separadas por vírgula\"></label>',\n      (x) => x.origem === 'manual');\n  ligarManual('vendas', vendas.vendas || [], (x) => ({ id: x.id,\n    cliente_nome: (x.dados || {}).cliente_nome, canal: x.canal, valor: x.valor,\n    comissao: x.comissao, pagamento: (x.dados || {}).pagamento,\n    quantidade: (x.dados || {}).quantidade, estado: x.estado }));\n  ligarManual('compras', compras.compras || [], (x) => ({ id: x.id,\n    fornecedor: x.fornecedor, produto_nome: (x.dados || {}).produto_nome,\n    produto_id: (x.dados || {}).produto_id,\n    quantidade: (x.dados || {}).quantidade,\n    custo_unitario: (x.dados || {}).custo_unitario, valor: x.valor,\n    prevista_em: String(x.prevista_em || '').slice(0, 10), estado: x.estado }));\n  ligarManual('categorias', categorias.categorias || [], (x) => ({ id: x.id,\n    nome: x.nome, departamento: x.departamento, pai: (x.dados || {}).pai,\n    cor: (x.dados || {}).cor || '#ffb020' }));\n  ligarManual('contatos', contatos.contatos || [], (x) => ({ id: x.id,\n    nome: x.nome, telefone: x.telefone, email: x.email,\n    empresa: (x.dados || {}).empresa, tipo: (x.dados || {}).tipo || 'Cliente',\n    cidade: (x.dados || {}).cidade, tags: (x.dados || {}).tags }));\n};\nTELAS.configuracoes = async function () {\n  let me = { usuario: null, token_admin: false }, marca = {}, usuarios = [],\n    atalhos = [], telas = [], notificacoes = [];\n  try { marca = (await ObjetoConta.marca()).marca || {}; } catch (e) { /* padrão */ }\n  try { me = await ObjetoConta.me(); } catch (e) { /* sem login */ }\n  const logado = me.usuario || me.token_admin;\n  if (logado) {\n    try { usuarios = (await ObjetoConta.usuarios()).usuarios || []; } catch (e) { /* só admin */ }\n    try { const a = await ObjetoConta.atalhos(); atalhos = a.atalhos || []; telas = a.telas || []; } catch (e) { /* */ }\n    try { notificacoes = (await ObjetoConta.notificacoes()).notificacoes || []; } catch (e) { /* */ }\n  }\n  tela().innerHTML = cabecalho('Marca, usuários, atalhos e notificações',\n    'Absorvido do Dinka01: identidade visual, login com usuários/perfis, ' +\n    'atalhos do menu e notificações. Não existe senha padrão: o primeiro ' +\n    'usuário nasce com o token Admin (letra A, tela Admin) e a senha que você definir aqui.') +\n    '<h3>Acesso</h3>' + (me.usuario\n      ? '<p>Logado como <strong>' + esc(me.usuario.nome) + '</strong> (' +\n        esc(me.usuario.email) + ', ' + esc(me.usuario.perfil) + ') ' +\n        '<button class=\"secundario\" id=\"sair\">Sair</button></p>' +\n        '<form class=\"grade\" id=\"f-trocar-senha\">' +\n        '<label>Senha atual<input name=\"senha_atual\" type=\"password\" required></label>' +\n        '<label>Nova senha (mín. 8)<input name=\"nova_senha\" type=\"password\" required></label>' +\n        '<div><button class=\"acao\">Trocar minha senha</button></div></form>'\n      : '<form class=\"grade\" id=\"f-login\">' +\n        '<label>E-mail<input name=\"email\" type=\"email\" required></label>' +\n        '<label>Senha<input name=\"senha\" type=\"password\" required></label>' +\n        '<div><button class=\"acao\">Entrar</button></div></form>' +\n        '<p><small>Primeiro acesso ou esqueceu a senha? Com o token Admin ' +\n        'colado na tela Admin, defina a senha abaixo (cria o primeiro ' +\n        'administrador se ainda não existir).</small></p>' +\n        '<form class=\"grade\" id=\"f-redefinir\">' +\n        '<label>Nome (só no primeiro acesso)<input name=\"nome\"></label>' +\n        '<label>E-mail<input name=\"email\" type=\"email\" required></label>' +\n        '<label>Nova senha (mín. 8)<input name=\"nova_senha\" type=\"password\" required></label>' +\n        '<div><button class=\"acao\">Definir senha com token Admin</button></div></form>') +\n    '<h3>Usuários e perfis</h3>' +\n    (usuarios.length ? tabela([\n      ['Nome', (u) => '<strong>' + esc(u.nome) + '</strong>'],\n      ['E-mail', (u) => esc(u.email)], ['Perfil', (u) => esc(u.perfil)],\n      ['Ativo', (u) => u.ativo ? 'sim' : 'não'],\n      ['Ações', (u) => '<button class=\"secundario\" data-excluir-usuario=\"' +\n        u.id + '\">Excluir</button>']], usuarios)\n      : '<p class=\"explica\">Nenhum usuário ainda (ou falta login/token Admin).</p>') +\n    '<form class=\"grade\" id=\"f-usuario\">' +\n    '<label>Nome<input name=\"nome\" required></label>' +\n    '<label>E-mail<input name=\"email\" type=\"email\" required></label>' +\n    '<label>Senha (mín. 8)<input name=\"senha\" type=\"password\" required></label>' +\n    '<label>Perfil<select name=\"perfil\"><option value=\"usuario\">Usuário</option>' +\n    '<option value=\"admin\">Administrador</option></select></label>' +\n    '<div><button class=\"acao\">Criar usuário</button></div></form>' +\n    '<h3>Marca / identidade visual</h3><form class=\"grade\" id=\"f-marca\">' +\n    '<label>Nome curto<input name=\"nome\" value=\"' + esc(marca.nome || '') + '\" required></label>' +\n    '<label>Sigla<input name=\"sigla\" value=\"' + esc(marca.sigla || '') + '\"></label>' +\n    '<label>Nome completo<input name=\"nome_completo\" value=\"' + esc(marca.nome_completo || '') + '\"></label>' +\n    '<label class=\"largo\">Slogan<input name=\"slogan\" value=\"' + esc(marca.slogan || '') + '\"></label>' +\n    '<label>Cor principal<input name=\"cor\" type=\"color\" value=\"' + esc(marca.cor || '#ffb020') + '\"></label>' +\n    '<label>Cor escura<input name=\"cor_escura\" type=\"color\" value=\"' + esc(marca.cor_escura || '#b97a00') + '\"></label>' +\n    '<div><button class=\"acao\">Salvar marca</button></div></form>' +\n    '<h3>Meus atalhos</h3><p class=\"explica\">Telas que aparecem no topo do menu.</p>' +\n    '<form class=\"grade\" id=\"f-atalhos\">' +\n    (telas.length ? telas.map((t) => '<label><input type=\"checkbox\" name=\"atalho\" ' +\n      'value=\"' + esc(t) + '\" style=\"width:auto\"' +\n      (atalhos.includes(t) ? ' checked' : '') + '> ' + esc(t) + '</label>').join('')\n      : '<p>Faça login ou cole o token Admin para escolher atalhos.</p>') +\n    '<div><button class=\"acao\">Salvar atalhos</button></div></form>' +\n    '<h3>Notificações</h3><p><button class=\"secundario\" id=\"marcar-lidas\">' +\n    'Marcar todas como lidas</button></p>' +\n    tabela([['Texto', (n) => esc(n.texto)],\n      ['Quando', (n) => esc(String(n.criado_em || '').slice(0, 19).replace('T', ' '))],\n      ['Lida', (n) => n.lida ? 'sim' : 'não']], notificacoes);\n  const ligar = (id, fn) => { const f = document.getElementById(id);\n    if (f) ligarFormulario(id, fn); };\n  ligar('f-login', async (d) => { const r = await ObjetoConta.login(d);\n    Mensagem.ok('Bem-vindo, ' + r.usuario.nome + '.');\n    atualizarCabecalhoConta(); TELAS.configuracoes(); });\n  ligar('f-redefinir', async (d) => { const r = await ObjetoConta.redefinirSenha(d);\n    Mensagem.ok(r.mensagem); TELAS.configuracoes(); });\n  ligar('f-trocar-senha', async (d) => { await ObjetoConta.trocarSenha(d);\n    Mensagem.ok('Senha alterada.'); });\n  ligar('f-usuario', async (d) => { await ObjetoConta.salvarUsuario(d);\n    Mensagem.ok('Usuário criado.'); TELAS.configuracoes(); });\n  ligar('f-marca', async (d) => { await ObjetoConta.salvarMarca(d);\n    Mensagem.ok('Marca salva.'); aplicarMarca(); });\n  const fAtalhos = document.getElementById('f-atalhos');\n  if (fAtalhos) fAtalhos.onsubmit = async (ev) => {\n    ev.preventDefault();\n    const lista = [...fAtalhos.querySelectorAll('input[name=atalho]:checked')]\n      .map((i) => i.value);\n    try { await ObjetoConta.salvarAtalhos(lista);\n      Mensagem.ok('Atalhos salvos.'); desenharAtalhos(lista);\n    } catch (e) { Mensagem.erro(e.message); }\n  };\n  const sair = document.getElementById('sair');\n  if (sair) sair.onclick = async () => { await ObjetoConta.logout();\n    Mensagem.ok('Sessão encerrada.'); atualizarCabecalhoConta();\n    TELAS.configuracoes(); };\n  const marcar = document.getElementById('marcar-lidas');\n  if (marcar) marcar.onclick = async () => {\n    try { await ObjetoConta.marcarTodasLidas(); atualizarCabecalhoConta();\n      TELAS.configuracoes(); } catch (e) { Mensagem.erro(e.message); } };\n  tela().querySelectorAll('[data-excluir-usuario]').forEach((b) => {\n    b.onclick = async () => {\n      if (!confirm('Excluir este usuário? O acesso dele é removido.')) return;\n      try { await ObjetoConta.excluirUsuario(b.dataset.excluirUsuario);\n        Mensagem.ok('Usuário excluído.'); TELAS.configuracoes();\n      } catch (e) { Mensagem.erro(e.message); } };\n  });\n};\nfunction desenharAtalhos(lista) {\n  const rotulos = Object.fromEntries(MENU);\n  const caixa = document.getElementById('atalhos-menu');\n  if (!caixa) return;\n  caixa.innerHTML = (lista || []).filter((id) => rotulos[id]).map((id) =>\n    '<button data-atalho=\"' + esc(id) + '\">★ ' + esc(rotulos[id]) + '</button>').join('');\n  caixa.querySelectorAll('[data-atalho]').forEach((b) => {\n    b.onclick = () => abrir(b.dataset.atalho); });\n}\n\n\nconst MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],\n  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],\n  ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],\n  ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];\nconst menu = document.getElementById('menu');\nmenu.innerHTML = '<div id=\"atalhos-menu\"></div>' +\n  MENU.map(([id, rot]) => '<button data-tela=\"' + id + '\">' + rot + '</button>').join('');\nasync function abrir(id) {\n  menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));\n  try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }\n}\nmenu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset.tela));\nfetch('/api/versao').then((r) => r.json()).then((d) => {\n  if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;\n}).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });\ndocument.getElementById('botao-notificacoes').onclick = () => abrir('configuracoes');\naplicarMarca(); atualizarCabecalhoConta();\nObjetoConta.atalhos().then((a) => desenharAtalhos(a.atalhos))\n  .catch(() => desenharAtalhos(['dashboard', 'produtos', 'orquestrador', 'inbox']));\nabrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');\n</script>\n</body>\n</html>\n";
+const __api = __generica.criarApiGenerica(Object.assign({}, __config, { objetos: __objetos.objetos }), { criarApi: __nucleo.criarApi, criarConfigurar: __configurar.criarConfigurar, lojaSql: __configurar.lojaSql, sqlNeon: __neon.sqlNeon });
 const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });
 const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc, catalogo: __catalogo });
 const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });
 const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });
 const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });
 const __gestaoApi = __gestao.criarGestao({ sql: __neon.sqlNeon });
+const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon });
 export default { async fetch(req, env) {
   const caminho = new URL(req.url).pathname;
   let r = await __cfg.tratar(req, env); if (r) return r;
   r = await __calApi.tratar(req, env); if (r) return r;
   r = await __erpApi.tratar(req, env); if (r) return r;
   r = await __gestaoApi.tratar(req, env); if (r) return r;
+  r = await __contaApi.tratar(req, env); if (r) return r;
   r = await __d02.tratar(req, env); if (r) return r;
   r = await __inboxApi.tratar(req, env); if (r) return r;
   if (caminho.startsWith('/api/')) return __api.tratar(req, env);

@@ -138,3 +138,32 @@
   node ferramentas/publicar.cjs --sincronizar` (lê A/B/D/E da
   configurar por dentro; `--desligar-invistatop01-api` repete a
   conferência de dependências antes de desligar a rota).
+
+## v0.6.0 (27/12/2026) — Absorção final do Dinka01
+- **Usuários/sessões**: login seguro PBKDF2-SHA256 (WebCrypto), cookie
+  HttpOnly 7 dias, sessão guardada só como hash, CSRF em escrita por
+  cookie, perfis admin/usuario, CRUD de usuários só Admin, hash nunca
+  sai na API. **Sem senha padrão**: primeiro administrador nasce em
+  `POST /api/dinka02/redefinir-senha` com o token Admin (letra A) e a
+  senha que o Renato definir na tela "Marca, Usuários e Atalhos"
+  (ao vivo: 0 usuários — pendência dele).
+- **Marca/settings**: `GET /api/dinka02/marca` público (nome, sigla,
+  slogan, cores validadas), escrita Admin; settings com lista fechada
+  (marca/geral/notificacoes, segredo recusado) em `preferencias`.
+- **Atalhos/notificações**: atalhos por usuário (token Admin = global),
+  notificações com não-lidas/marcar lidas; venda/compra manual gera
+  notificação. Tabelas `usuarios`, `sessoes`, `preferencias`,
+  `notificacoes` (db/conta.sql, DDL idempotente na API).
+- **CRUD manual** vendas/compras/categorias/contatos sobre
+  pedidos/compras/categorias/inbox_contatos com fonte/origem `manual`:
+  sincronizado de loja não é editado/excluído aqui (409), compra
+  recebida soma estoque uma única vez, contato duplicado (telefone/
+  e-mail) barrado. Telas novas no menu; rotas antigas intactas.
+- Testes 139 (86 + 46 conta + 7 genérica do trabalho paralelo da API
+  genérica/objetos, também nesta versão). Worker `dinka02` 0.6.0
+  publicado preservando secrets A/B e bindings; ao vivo: health neon
+  conectado, marca pública 200, usuários/login/manual sem token 401,
+  CRUD manual e notificação criados/lidos/apagados (teste), produtos
+  públicos 109.
+- Republicar: `node ferramentas/gerar-worker.cjs &&
+  node ferramentas/publicar.cjs` (lê A/B/D/E da configurar por dentro).

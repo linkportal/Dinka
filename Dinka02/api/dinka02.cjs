@@ -1,4 +1,6 @@
-// Dinka02 — configuração e rotas próprias sobre o framework-renato.
+// Dinka02 — configuração e rotas próprias sobre a API genérica do
+// framework-renato (api/generica.cjs: health/versão/dados/configurar
+// A–F + objetos de api/objetos.cjs em /api/objeto/:nome/:metodo).
 // Objeto chama a API pelos próprios métodos: cada tela (Lojas, CRM, ERP,
 // Orquestrador...) fala com /api/dados/<tabela> ou com as rotas daqui.
 // Leitura pública só de lojas/canais/produtos; escrita só Admin.
@@ -9,7 +11,7 @@
 
 const CONFIG = {
   servico: 'dinka02',
-  versao: '0.5.1',
+  versao: '0.6.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
     'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',

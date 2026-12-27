@@ -168,9 +168,64 @@ async function principal() {
   console.log('auditoria ao vivo: HTTP ' + r.status + ' entradas=' +
     ((r.dados.entradas || []).length) + ' recentes=' +
     (r.dados.entradas || []).map((e) => e.acao).join(','));
+  // Absorção final do Dinka01 (v0.6.0): marca pública, usuários/login
+  // protegidos e CRUD manual criado/lido/apagado (sem criar usuário nem
+  // senha — isso é do Renato, com o token Admin).
+  const marca = await (await fetch(url + '/api/dinka02/marca')).json();
+  console.log('marca pública: ' + JSON.stringify(marca.marca));
+  const semTokenUsuarios = await fetch(url + '/api/dinka02/usuarios');
+  console.log('usuários sem token (esperado 401): HTTP ' +
+    semTokenUsuarios.status);
+  const loginErrado = await fetch(url + '/api/dinka02/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ninguem@exemplo.invalid',
+      senha: 'senha-errada-123' }) });
+  console.log('login inválido (esperado 401): HTTP ' + loginErrado.status);
+  r = await chamar('GET', '/api/dinka02/usuarios');
+  console.log('usuários ao vivo: HTTP ' + r.status + ' total=' +
+    r.dados.total + ' (hash exposto=' +
+    JSON.stringify(r.dados).includes('pbkdf2') + ')');
+  const marcadorManual = 'TESTE-MANUAL-' + Date.now();
+  const criadosManual = [];
+  for (const [recurso, corpoTeste] of [
+      ['vendas', { cliente_nome: marcadorManual, valor: 1, canal: 'teste' }],
+      ['compras', { fornecedor: marcadorManual, quantidade: 1,
+        custo_unitario: 1, estado: 'pedida' }],
+      ['categorias', { nome: marcadorManual }],
+      ['contatos', { nome: marcadorManual }]]) {
+    r = await chamar('POST', '/api/dinka02/manual/' + recurso, corpoTeste);
+    const registro = r.dados.venda || r.dados.compra ||
+      r.dados.categoria || r.dados.contato;
+    console.log('criar manual ' + recurso + ': HTTP ' + r.status +
+      ' id=' + (registro && registro.id));
+    if (registro && registro.id) criadosManual.push([recurso, registro.id]);
+  }
+  r = await chamar('GET', '/api/dinka02/manual/vendas');
+  console.log('vendas ao vivo: HTTP ' + r.status + ' manuais=' +
+    r.dados.manuais + ' total_manual=' + r.dados.total_manual);
+  r = await chamar('GET', '/api/dinka02/atalhos');
+  console.log('atalhos ao vivo: HTTP ' + r.status + ' ' +
+    JSON.stringify(r.dados.atalhos));
+  r = await chamar('POST', '/api/dinka02/notificacoes',
+    { texto: marcadorManual, icone: 'teste' });
+  const idNotificacao = r.dados.notificacao && r.dados.notificacao.id;
+  console.log('criar notificação teste: HTTP ' + r.status);
+  if (idNotificacao) {
+    console.log('marcar notificação lida: HTTP ' +
+      (await chamar('POST', '/api/dinka02/notificacoes/' + idNotificacao +
+        '/lida', {})).status);
+    console.log('apagar notificação teste: HTTP ' +
+      (await chamar('DELETE', '/api/dinka02/notificacoes/' +
+        idNotificacao)).status);
+  }
+  for (const [recurso, id] of criadosManual)
+    console.log('apagar manual ' + recurso + ': HTTP ' +
+      (await chamar('DELETE', '/api/dinka02/manual/' + recurso + '/' +
+        id)).status);
   const pagina = await (await fetch(url + '/')).text();
   console.log('página contém telas novas: ' +
-    ['Financeiro', 'Importações', 'Assistente IA', 'Auditoria']
+    ['Financeiro', 'Importações', 'Assistente IA', 'Auditoria',
+     'Vendas e Compras (manual)', 'Marca, Usuários e Atalhos']
       .map((t) => t + '=' + pagina.includes(t)).join(' · '));
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);

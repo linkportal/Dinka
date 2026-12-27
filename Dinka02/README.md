@@ -26,6 +26,11 @@ copiar código nem marca de ninguém:
 Dashboard · Lojas · Marketplaces · Produtos · CRM (funil) · ERP
 (pedidos/compras/estoque reais) · **Financeiro** · **Importações** ·
 **Assistente IA** · **Auditoria** (absorvidos do Dinka01 na v0.5.0) ·
+**Vendas e Compras (manual)** (CRUD manual de vendas/compras/categorias/
+contatos) · **Marca, Usuários e Atalhos** (login PBKDF2 sem senha padrão,
+marca/settings, atalhos, notificações — absorção final do Dinka01 na
+v0.6.0; primeiro usuário nasce com o token Admin e a senha que o Renato
+definir) ·
 **Orquestrador de Publicações** · Calendário e Métricas · Inbox ·
 Canais e Contenção (Casa Prática, marketplaces, 4 sites tipo Wix) ·
 Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca

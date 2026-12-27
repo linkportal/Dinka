@@ -7,7 +7,8 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { criarApi } = require('./nucleo.cjs');
+const { criarApiGenerica } = require('./generica.cjs');
+const { objetos } = require('./objetos.cjs');
 const { criarConfigurar, lojaSql } = require('./configurar.cjs');
 const { sqlNeon } = require('./neon.cjs');
 const orquestrador = require('./orquestrador.cjs');
@@ -17,6 +18,7 @@ const { criarInbox } = require('./inbox.cjs');
 const { criarCalendario } = require('./calendario.cjs');
 const { criarErp } = require('./erp.cjs');
 const { criarGestao } = require('./gestao.cjs');
+const { criarConta } = require('./conta.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 
 const pagina = fs.readFileSync(
@@ -24,13 +26,14 @@ const pagina = fs.readFileSync(
 const config = Object.assign({}, CONFIG, { paginas: { index: pagina, admin: pagina } });
 
 function montarManipulador() {
-  const api = criarApi(config);
+  const api = criarApiGenerica(Object.assign({}, config, { objetos }));
   const configurar = criarConfigurar({ loja: lojaSql(sqlNeon), workerNome: config.servico });
   const dinka02 = criarDinka02({ sqlNeon, orquestrador, sincronizar, catalogo });
   const inbox = criarInbox({ sql: sqlNeon });
   const calendario = criarCalendario({ sql: sqlNeon });
   const erp = criarErp({ sql: sqlNeon });
   const gestao = criarGestao({ sql: sqlNeon });
+  const conta = criarConta({ sql: sqlNeon });
   return async function tratar(req, env) {
     const caminho = new URL(req.url).pathname;
     let r = await configurar.tratar(req, env);
@@ -40,6 +43,8 @@ function montarManipulador() {
     r = await erp.tratar(req, env);
     if (r) return r;
     r = await gestao.tratar(req, env);
+    if (r) return r;
+    r = await conta.tratar(req, env);
     if (r) return r;
     r = await dinka02.tratar(req, env);
     if (r) return r;
