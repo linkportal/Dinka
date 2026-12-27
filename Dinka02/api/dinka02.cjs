@@ -9,11 +9,11 @@
 
 const CONFIG = {
   servico: 'dinka02-api',
-  versao: '0.2.0',
+  versao: '0.3.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
-    'estoque', 'contencao_registros', 'sincronizacoes'],
-  publicas: ['lojas', 'canais', 'produtos'],
+    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias'],
+  publicas: ['lojas', 'canais', 'produtos', 'categorias'],
 };
 
 function criarDinka02(deps) {
@@ -170,55 +170,17 @@ function criarDinka02(deps) {
       }
 
 
-      // Sincronizar catálogo real: Motos03 via API pública (service
-      // binding quando existir) + Logzz verificado. Escrita Admin.
+      // Sincronizar produtos E categorias de todas as lojas
+      // (Motos03, Kaiross01, Logzz02, InvistaTop01), idempotente.
       if (caminho === '/api/dinka02/sincronizar' && req.method === 'POST') {
         exigirAdmin(req, env);
-        const buscarMotos = async (rota) => {
-          const url = 'https://motos03-api.linkportal.workers.dev' + rota;
-          const r = env.API_MOTOS03
-            ? await env.API_MOTOS03.fetch(url)
-            : await fetch(url);
-          if (!r.ok) throw erro(502, 'motos03-api respondeu ' + r.status + ' em ' + rota);
-          return r.json();
-        };
-        const [itens, categorias] = await Promise.all([
-          buscarMotos('/api/dados/product_items'),
-          buscarMotos('/api/dados/product_categories'),
-        ]);
-        const catPorId = {};
-        for (const c of categorias || []) catPorId[String(c.id)] = c.name;
-        const lojas = await sql(env, 'select id, nome from lojas', []);
-        const lojaId = (nome) => (lojas.find((l) => l.nome === nome) || {}).id || null;
-        const produtos = (itens || []).map((i) => Object.assign(
-          sinc.mapearProdutoMotos(i, catPorId), { loja_id: lojaId('Motos03') }))
-          .concat(sinc.PRODUTOS_LOGZZ_VERIFICADOS.map((p) =>
-            Object.assign({}, p, { loja_id: lojaId('Logzz02') })));
-        let gravados = 0;
-        for (const p of produtos) {
-          if (!p.nome) continue;
-          await sql(env, `
-            insert into produtos (nome, loja_id, categoria, preco, preco_original,
-              comissao, link_checkout, condicao, fonte, origem_id, ativo, dados, sincronizado_em)
-            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,now())
-            on conflict (fonte, origem_id) where origem_id is not null do update set
-              nome=excluded.nome, loja_id=excluded.loja_id, categoria=excluded.categoria,
-              preco=excluded.preco, preco_original=excluded.preco_original,
-              comissao=excluded.comissao, link_checkout=excluded.link_checkout,
-              condicao=excluded.condicao, ativo=excluded.ativo, dados=excluded.dados,
-              sincronizado_em=now(), atualizado_em=now()`,
-            [p.nome, p.loja_id, p.categoria, p.preco, p.preco_original, p.comissao,
-             p.link_checkout, p.condicao, p.fonte, p.origem_id, p.ativo,
-             JSON.stringify(p.dados || {})]);
-          gravados++;
-        }
-        const resumo = { motos03_itens: (itens || []).length,
-          motos03_categorias: (categorias || []).length,
-          logzz: sinc.PRODUTOS_LOGZZ_VERIFICADOS.length, gravados };
+        const resumo = await deps.catalogo.sincronizarCatalogo({
+          sql, fetchImpl: fetch, env,
+          produtosLogzz: sinc.PRODUTOS_LOGZZ_VERIFICADOS });
         await sql(env,
           'insert into sincronizacoes (fonte, estado, resumo) values ($1,$2,$3::jsonb)',
-          ['catalogo', 'ok', JSON.stringify(resumo)]);
-        return json(200, Object.assign({ ok: true }, resumo));
+          ['catalogo-todas-lojas', resumo.ok ? 'ok' : 'parcial', JSON.stringify(resumo)]);
+        return json(resumo.ok ? 200 : 207, Object.assign({}, resumo));
       }
 
       // CRM/ERP somente leitura: contagens reais sincronizadas do

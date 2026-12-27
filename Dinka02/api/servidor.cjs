@@ -12,6 +12,8 @@ const { criarConfigurar, lojaSql } = require('./configurar.cjs');
 const { sqlNeon } = require('./neon.cjs');
 const orquestrador = require('./orquestrador.cjs');
 const sincronizar = require('./sincronizar.cjs');
+const catalogo = require('./catalogo.cjs');
+const { criarInbox } = require('./inbox.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 
 const pagina = fs.readFileSync(
@@ -21,12 +23,15 @@ const config = Object.assign({}, CONFIG, { paginas: { index: pagina, admin: pagi
 function montarManipulador() {
   const api = criarApi(config);
   const configurar = criarConfigurar({ loja: lojaSql(sqlNeon), workerNome: config.servico });
-  const dinka02 = criarDinka02({ sqlNeon, orquestrador, sincronizar });
+  const dinka02 = criarDinka02({ sqlNeon, orquestrador, sincronizar, catalogo });
+  const inbox = criarInbox({ sql: sqlNeon });
   return async function tratar(req, env) {
     const caminho = new URL(req.url).pathname;
     let r = await configurar.tratar(req, env);
     if (r) return r;
     r = await dinka02.tratar(req, env);
+    if (r) return r;
+    r = await inbox.tratar(req, env);
     if (r) return r;
     if (caminho.startsWith('/api/')) return api.tratar(req, env);
     return new Response(pagina, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });

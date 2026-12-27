@@ -1,0 +1,437 @@
+// Dinka02 — catálogo de TODAS as lojas: produtos E categorias.
+// Módulo novo e isolado (não altera sincronizar.cjs nem dinka02.cjs):
+// a rota /api/dinka02/sincronizar passa a chamar sincronizarCatalogo.
+//
+// Fontes conferidas ao vivo em 27/12/2026 (só GET público):
+// - Motos03:    motos03-api /api/dados/product_items (85) e
+//               /api/dados/product_categories (45; departamento =
+//               store_code: moto, bike, imoveis, joias, calcados,
+//               eroticos, empilhadeiras).
+// - Kaiross01:  /api/products (12). Não há rota pública de categorias
+//               (/api/categories cai no HTML do Admin): as categorias
+//               (7) vêm do campo category de cada produto, sub em dados.
+// - Logzz02:    logzz02-api não expõe catálogo público (404 em
+//               /api/produtos, /api/catalogo, /api/dados/produtos...).
+//               Entram só os produtos verificados de sincronizar.cjs
+//               (Aspirador com preço/comissão conferidos; Progressiva
+//               sem preço até conferir link novo). Nada inventado.
+// - InvistaTop01: invistatop01-api /api/properties público, hoje []
+//               (0 imóveis é fato; ?status=inactive também []). As
+//               categorias virão do campo type quando houver imóvel.
+//
+// Escrita idempotente: upsert por (fonte, origem_id) em categorias
+// (tabela nova, ver SQL_CATEGORIAS) e em produtos (unique parcial já
+// existe no schema). Erro numa fonte não derruba as outras. Produto
+// que some da origem NÃO é desativado aqui (decisão do Renato/rota).
+'use strict';
+
+// Logzz verificado mora em sincronizar.cjs. Require protegido: no
+// Worker embutido não há require — quem integra passa produtosLogzz.
+let PRODUTOS_LOGZZ_PADRAO = [];
+try {
+  PRODUTOS_LOGZZ_PADRAO =
+    require('./sincronizar.cjs').PRODUTOS_LOGZZ_VERIFICADOS || [];
+} catch { /* Worker embutido: usar a opção produtosLogzz */ }
+
+const FONTES = {
+  motos03: {
+    loja: 'Motos03',
+    base: 'https://motos03-api.linkportal.workers.dev',
+    produtosUrl: 'https://motos03-api.linkportal.workers.dev/api/dados/product_items',
+    categoriasUrl: 'https://motos03-api.linkportal.workers.dev/api/dados/product_categories',
+    binding: 'API_MOTOS03', // service binding quando env tiver
+  },
+  kaiross01: {
+    loja: 'Kaiross01',
+    base: 'https://kaiross01.linkportal.workers.dev',
+    produtosUrl: 'https://kaiross01.linkportal.workers.dev/api/products',
+    categoriasUrl: null, // derivadas de product.category
+  },
+  logzz: {
+    loja: 'Logzz02',
+    base: 'https://logzz02-api.linkportal.workers.dev',
+    produtosUrl: null, // sem catálogo público; só verificados
+    categoriasUrl: null, // derivadas dos verificados
+  },
+  invistatop01: {
+    loja: 'InvistaTop01',
+    base: 'https://invistatop01-api.linkportal.workers.dev',
+    produtosUrl: 'https://invistatop01-api.linkportal.workers.dev/api/properties',
+    categoriasUrl: null, // derivadas de property.type
+  },
+};
+
+// Tabela nova de categorias (rodar uma vez / o sincronizarCatalogo
+// executa antes dos upserts; idempotente).
+const SQL_CATEGORIAS = `
+create table if not exists categorias (
+  id bigint generated always as identity primary key,
+  fonte text not null,                  -- motos03 | kaiross01 | logzz | invistatop01
+  origem_id text not null,              -- id na loja de origem (ou slug do nome)
+  nome text not null,
+  departamento text default '',         -- ex.: store_code do Motos03
+  loja_id bigint references lojas(id),
+  ativo boolean default true,
+  dados jsonb default '{}'::jsonb,
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now(),
+  unique (fonte, origem_id)
+);
+create index if not exists categorias_loja_idx on categorias (loja_id);
+`;
+
+function numero(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function texto(v) { return String(v == null ? '' : v).trim(); }
+function slug(v) {
+  return texto(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+// ---------- Motos03 ----------
+function mapearCategoriaMotos(cat) {
+  return {
+    fonte: 'motos03',
+    origem_id: texto(cat && cat.id),
+    nome: texto(cat && cat.name),
+    departamento: texto((cat && (cat.store_code || cat.brand)) || ''),
+    ativo: true,
+    dados: {
+      origem: 'motos03-api product_categories',
+      brand: (cat && cat.brand) || null,
+      store_code: (cat && cat.store_code) || null,
+      sort_order: numero(cat && cat.sort_order),
+      channel_id: (cat && cat.channel_id) || null,
+    },
+  };
+}
+
+// categoriasPorId: { [id]: 'Nome' } ou { [id]: categoriaMapeada }.
+function mapearProdutoMotos(item, categoriasPorId) {
+  const preco = numero(item.price);
+  const desconto = item.discount_enabled ? numero(item.discount_price) : null;
+  const temDesconto = desconto != null && desconto > 0 &&
+    preco != null && desconto < preco;
+  const cat = categoriasPorId && categoriasPorId[String(item.category_id)];
+  const categoria = (cat && (cat.nome || cat)) || item.brand || '';
+  return {
+    nome: texto(item.name),
+    categoria: texto(categoria),
+    preco: temDesconto ? desconto : (preco != null && preco > 0 ? preco : null),
+    preco_original: temDesconto ? preco : null,
+    comissao: null,
+    link_checkout: 'https://e-motos.net.br/produto/' + item.id,
+    condicao: '',
+    fonte: 'motos03',
+    origem_id: texto(item.id),
+    ativo: item.status === 'active',
+    dados: {
+      origem: 'motos03-api product_items',
+      brand: item.brand || null,
+      store_code: item.store_code || null,
+      departamento: texto((cat && cat.departamento) || item.store_code || ''),
+      category_id: item.category_id || null,
+      stock: numero(item.stock),
+      status_origem: item.status || null,
+      reference: item.reference || null,
+    },
+  };
+}
+
+// ---------- Kaiross01 ----------
+function mapearCategoriaKaiross(nome, subcategorias) {
+  const n = texto(typeof nome === 'object' && nome ? nome.category : nome);
+  return {
+    fonte: 'kaiross01',
+    origem_id: slug(n),
+    nome: n,
+    departamento: '',
+    ativo: true,
+    dados: {
+      origem: 'kaiross01 /api/products (campo category)',
+      subcategorias: Array.isArray(subcategorias) ? subcategorias : [],
+    },
+  };
+}
+
+function mapearProdutoKaiross(p) {
+  const preco = numero(p.price);
+  const antigo = numero(p.oldPrice);
+  return {
+    nome: texto(p.name),
+    categoria: texto(p.category),
+    preco: preco != null && preco > 0 ? preco : null,
+    preco_original: antigo != null && preco != null && antigo > preco ? antigo : null,
+    comissao: null,
+    // Sem rota pública de produto conhecida: link da loja, sem inventar.
+    link_checkout: FONTES.kaiross01.base + '/',
+    condicao: '',
+    fonte: 'kaiross01',
+    origem_id: texto(p.id),
+    ativo: p.active !== false,
+    dados: {
+      origem: 'kaiross01 /api/products',
+      sub: p.sub || null,
+      stock: numero(p.stock),
+      origin: p.origin || null,
+      tag: p.tag || null,
+      sales: numero(p.sales),
+    },
+  };
+}
+
+// ---------- Logzz02 (só verificados) ----------
+function mapearCategoriaLogzz(categoria) {
+  const n = texto(typeof categoria === 'object' && categoria
+    ? categoria.categoria : categoria);
+  return {
+    fonte: 'logzz',
+    origem_id: slug(n),
+    nome: n,
+    departamento: '',
+    ativo: true,
+    dados: { origem: 'logzz produtos verificados (sincronizar.cjs)' },
+  };
+}
+
+function mapearProdutoLogzz(p) {
+  return {
+    nome: texto(p.nome),
+    categoria: texto(p.categoria),
+    preco: numero(p.preco),
+    preco_original: numero(p.preco_original),
+    comissao: numero(p.comissao),
+    link_checkout: texto(p.link_checkout),
+    condicao: texto(p.condicao),
+    fonte: 'logzz',
+    origem_id: texto(p.origem_id),
+    ativo: p.ativo !== false,
+    dados: Object.assign({}, p.dados || {}),
+  };
+}
+
+// ---------- InvistaTop01 ----------
+function mapearCategoriaInvista(tipo) {
+  const n = texto(typeof tipo === 'object' && tipo ? tipo.type : tipo);
+  return {
+    fonte: 'invistatop01',
+    origem_id: slug(n),
+    nome: n,
+    departamento: 'imóveis',
+    ativo: true,
+    dados: { origem: 'invistatop01-api /api/properties (campo type)' },
+  };
+}
+
+function mapearProdutoInvista(p) {
+  const cota = numero(p.token_price);
+  return {
+    nome: texto(p.title),
+    categoria: texto(p.type),
+    // Preço promovido = valor da cota; valor total vai em dados.
+    preco: cota != null && cota > 0 ? cota : null,
+    preco_original: null,
+    comissao: null,
+    link_checkout: 'https://invista.top',
+    condicao: cota != null && cota > 0 ? 'valor da cota do imóvel' : '',
+    fonte: 'invistatop01',
+    origem_id: texto(p.id),
+    ativo: !p.status || p.status === 'active',
+    dados: {
+      origem: 'invistatop01-api /api/properties',
+      location: p.location || null,
+      total_value: numero(p.total_value),
+      total_tokens: numero(p.total_tokens),
+      tokens_sold: numero(p.tokens_sold),
+      tokens_available: numero(p.tokens_available),
+      yield_annual: numero(p.yield_annual),
+      status_origem: p.status || null,
+    },
+  };
+}
+
+// ---------- sincronização ----------
+
+function listaDe(dados, url) {
+  if (Array.isArray(dados)) return dados;
+  if (dados && typeof dados === 'object') {
+    for (const k of ['dados', 'items', 'produtos', 'properties', 'categorias']) {
+      if (Array.isArray(dados[k])) return dados[k];
+    }
+  }
+  throw new Error('Resposta inesperada (não é lista) de ' + url);
+}
+
+async function buscarLista(fetchImpl, env, fonte, url) {
+  const binding = fonte === 'motos03' && env && env.API_MOTOS03;
+  const r = binding ? await env.API_MOTOS03.fetch(url) : await fetchImpl(url);
+  if (!r || !r.ok) {
+    throw new Error(fonte + ' respondeu ' + (r ? r.status : 'sem resposta') +
+      ' em ' + url);
+  }
+  let dados;
+  if (typeof r.text === 'function') {
+    const t = await r.text();
+    try { dados = JSON.parse(t); } catch {
+      // Ex.: Kaiross devolve o HTML do Admin em rota desconhecida.
+      throw new Error(fonte + ' devolveu conteúdo não-JSON (HTML?) em ' + url);
+    }
+  } else {
+    dados = await r.json();
+  }
+  return listaDe(dados, url);
+}
+
+function semDuplicados(lista) {
+  const porId = new Map();
+  for (const x of lista) if (x.origem_id) porId.set(x.origem_id, x);
+  return [...porId.values()];
+}
+
+// Coleta (fetch + mapeamento puro) de uma fonte.
+async function coletar(fonte, ctx) {
+  const { fetchImpl, env, produtosLogzz } = ctx;
+  if (fonte === 'motos03') {
+    const [itens, cats] = await Promise.all([
+      buscarLista(fetchImpl, env, fonte, FONTES.motos03.produtosUrl),
+      buscarLista(fetchImpl, env, fonte, FONTES.motos03.categoriasUrl),
+    ]);
+    const categorias = cats.map(mapearCategoriaMotos);
+    const porId = {};
+    for (const c of categorias) porId[c.origem_id] = c;
+    return { categorias,
+      produtos: itens.map((i) => mapearProdutoMotos(i, porId)) };
+  }
+  if (fonte === 'kaiross01') {
+    const itens = await buscarLista(fetchImpl, env, fonte,
+      FONTES.kaiross01.produtosUrl);
+    const subs = {};
+    for (const p of itens) {
+      const nome = texto(p.category);
+      if (!nome) continue;
+      subs[nome] = subs[nome] || [];
+      if (p.sub && !subs[nome].includes(p.sub)) subs[nome].push(p.sub);
+    }
+    return {
+      categorias: Object.keys(subs).map((n) => mapearCategoriaKaiross(n, subs[n])),
+      produtos: itens.map(mapearProdutoKaiross),
+    };
+  }
+  if (fonte === 'logzz') {
+    const verificados = produtosLogzz || PRODUTOS_LOGZZ_PADRAO;
+    const produtos = verificados.map(mapearProdutoLogzz);
+    const nomes = [...new Set(produtos.map((p) => p.categoria).filter(Boolean))];
+    return { categorias: nomes.map(mapearCategoriaLogzz), produtos };
+  }
+  if (fonte === 'invistatop01') {
+    const itens = await buscarLista(fetchImpl, env, fonte,
+      FONTES.invistatop01.produtosUrl);
+    const tipos = [...new Set(itens.map((p) => texto(p.type)).filter(Boolean))];
+    return {
+      categorias: tipos.map(mapearCategoriaInvista),
+      produtos: itens.map(mapearProdutoInvista),
+    };
+  }
+  throw new Error('Fonte desconhecida: ' + fonte);
+}
+
+// sql no padrão do projeto: sql(env, texto, params) (sqlNeon).
+// Aceita também sql(texto, params) pela aridade da função.
+async function sincronizarCatalogo(opcoes) {
+  const { sql, env } = opcoes || {};
+  const fetchImpl = (opcoes && opcoes.fetchImpl) ||
+    (typeof fetch !== 'undefined' ? fetch : null);
+  if (typeof sql !== 'function') throw new Error('sincronizarCatalogo: sql é obrigatório');
+  if (!fetchImpl) throw new Error('sincronizarCatalogo: fetchImpl é obrigatório');
+  const exec = (textoSql, params) =>
+    (sql.length >= 3 ? sql(env, textoSql, params || []) : sql(textoSql, params || []));
+
+  const resultado = { ok: true, fontes: {}, totais: { categorias: 0, produtos: 0 },
+    erros: [] };
+
+  let categoriasOk = true;
+  try {
+    await exec(SQL_CATEGORIAS, []);
+  } catch (e) {
+    categoriasOk = false;
+    resultado.erros.push({ fonte: 'categorias (DDL)', erro: e.message });
+  }
+
+  const lojaIdPorNome = {};
+  try {
+    for (const l of await exec('select id, nome from lojas', [])) {
+      lojaIdPorNome[l.nome] = l.id;
+    }
+  } catch (e) {
+    resultado.erros.push({ fonte: 'lojas', erro: e.message });
+  }
+
+  const fontes = (opcoes && opcoes.fontes) || Object.keys(FONTES);
+  for (const fonte of fontes) {
+    const resumo = { loja: (FONTES[fonte] || {}).loja || fonte, categorias: 0,
+      produtos: 0, produtos_ativos: 0, ignorados: 0, por_categoria: {} };
+    resultado.fontes[fonte] = resumo;
+    try {
+      const { categorias, produtos } = await coletar(fonte,
+        { fetchImpl, env, produtosLogzz: opcoes && opcoes.produtosLogzz });
+      const lojaId = lojaIdPorNome[resumo.loja] || null;
+
+      if (categoriasOk) {
+        for (const c of semDuplicados(categorias)) {
+          if (!c.nome) { resumo.ignorados++; continue; }
+          await exec(`
+            insert into categorias (fonte, origem_id, nome, departamento, loja_id, ativo, dados)
+            values ($1,$2,$3,$4,$5,$6,$7::jsonb)
+            on conflict (fonte, origem_id) do update set
+              nome=excluded.nome, departamento=excluded.departamento,
+              loja_id=excluded.loja_id, ativo=excluded.ativo,
+              dados=excluded.dados, atualizado_em=now()`,
+            [c.fonte, c.origem_id, c.nome, c.departamento, lojaId, c.ativo,
+             JSON.stringify(c.dados || {})]);
+          resumo.categorias++;
+        }
+      }
+
+      for (const p of semDuplicados(produtos)) {
+        if (!p.nome) { resumo.ignorados++; continue; }
+        await exec(`
+          insert into produtos (nome, loja_id, categoria, preco, preco_original,
+            comissao, link_checkout, condicao, fonte, origem_id, ativo, dados, sincronizado_em)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,now())
+          on conflict (fonte, origem_id) where origem_id is not null do update set
+            nome=excluded.nome, loja_id=excluded.loja_id, categoria=excluded.categoria,
+            preco=excluded.preco, preco_original=excluded.preco_original,
+            comissao=excluded.comissao, link_checkout=excluded.link_checkout,
+            condicao=excluded.condicao, ativo=excluded.ativo, dados=excluded.dados,
+            sincronizado_em=now(), atualizado_em=now()`,
+          [p.nome, lojaId, p.categoria, p.preco, p.preco_original, p.comissao,
+           p.link_checkout, p.condicao, p.fonte, p.origem_id, p.ativo,
+           JSON.stringify(p.dados || {})]);
+        resumo.produtos++;
+        if (p.ativo) resumo.produtos_ativos++;
+        const chave = p.categoria || '(sem categoria)';
+        resumo.por_categoria[chave] = (resumo.por_categoria[chave] || 0) + 1;
+      }
+    } catch (e) {
+      resumo.erro = e.message;
+      resultado.erros.push({ fonte, erro: e.message });
+    }
+    resultado.totais.categorias += resumo.categorias;
+    resultado.totais.produtos += resumo.produtos;
+  }
+  resultado.ok = resultado.erros.length === 0;
+  return resultado;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    FONTES, SQL_CATEGORIAS, sincronizarCatalogo,
+    mapearCategoriaMotos, mapearProdutoMotos,
+    mapearCategoriaKaiross, mapearProdutoKaiross,
+    mapearCategoriaLogzz, mapearProdutoLogzz,
+    mapearCategoriaInvista, mapearProdutoInvista,
+  };
+}

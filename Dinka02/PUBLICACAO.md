@@ -45,3 +45,8 @@
 - CRM/ERP: contagens reais Motos 23 pedidos, 132 contatos,
   13 channel_sites, sem dado pessoal copiado.
 - Testes 14/14. Nada postado; Casa Prática a criar.
+
+## v0.3.0 (27/12/2026)
+- Adaptadores de canal migrados p/ motos03-api v0.4.0/Neon (ML, Nuvemshop, Bling OAuth, Wix, Shopee leitura): recadastro de credencial criptografada e teste de conexão na tela Marketplaces. Sem credencial válida: estado real sem_credencial com a falta exata por canal (channel_sites: 13 registros, 0 credenciais).
+- Produtos+categorias de todas as lojas sincronizados: 99 produtos (Motos03 85/82 ativos, Kaiross01 12, Logzz 2, InvistaTop01 0) e 54 categorias (45+7+2+0). Tela Produtos com filtro por loja/categoria.
+- Inbox concentrador: contatos/conversas/modelos/etiquetas, importação CSV/vCard, rascunho com aprovação (aprovada_sem_enviar), webhook WhatsApp oficial pronto. 132 contatos do CRM Motos importados (96 sem telefone/e-mail), 132 conversas. WhatsApp oficial falta número/Meta/token.

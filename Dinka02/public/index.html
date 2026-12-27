@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.2.0</span>
+  <span class="selo" id="selo-versao">v0.3.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
 </header>
 <main>
@@ -333,15 +333,69 @@ const TELAS = {
         ['Adaptador', (c) => esc(c.adaptador || '—')],
         ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],
         ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],
-        ['Observação', (c) => esc(c.observacao)]], canais);
+        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],
+        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +
+      '<h3>Recadastrar credencial do canal (Admin)</h3>' +
+      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +
+      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +
+      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +
+      '<form class="grade" id="f-credencial">' +
+      '<label>Canal<select name="canal"><option value="mercadolivre">Mercado Livre</option><option value="nuvemshop">Nuvemshop</option>' +
+      '<option value="bling">Bling</option><option value="wix">Wix</option><option value="shopee">Shopee (leitura)</option></select></label>' +
+      '<label>Token Admin do Motos03<input name="token_motos" type="password" required></label>' +
+      '<label>ID da loja/site/vendedor<input name="site_id"></label>' +
+      '<label class="largo">Credencial<input name="credencial" type="password" required></label>' +
+      '<div><button class="acao">Salvar credencial criptografada</button> ' +
+      '<button class="secundario" type="button" id="testar-canal">Testar conexão</button></div></form>';
+    const chamarMotos = async (rota, corpo, token) => {
+      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
+        body: JSON.stringify(corpo) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));
+      return d;
+    };
+    ligarFormulario('f-credencial', async (d) => {
+      const r = await chamarMotos('/api/canais/credencial',
+        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);
+      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));
+    });
+    document.getElementById('testar-canal').onclick = async () => {
+      const f = document.getElementById('f-credencial');
+      try {
+        const r = await chamarMotos('/api/invoke/channel-sync',
+          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);
+        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));
+      } catch (e) { Mensagem.erro(e.message); }
+    };
   },
 
   async produtos() {
-    const produtos = await ObjetoProdutos.listar();
+    const [todosProdutos, lojasP, categoriasP] = await Promise.all([
+      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);
+    const fLoja = sessionStorage.getItem('filtro_loja') || '';
+    const fCat = sessionStorage.getItem('filtro_categoria') || '';
+    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';
+    const produtos = todosProdutos.filter((x) =>
+      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&
+      (!fCat || x.categoria === fCat));
+    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();
     tela().innerHTML = cabecalho('Produtos',
       'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +
-      '<p><button class="acao" id="sincronizar">Sincronizar catálogo Motos03 + Logzz</button> ' +
-      '<small>Busca os produtos reais da motos03-api e os verificados da Logzz. Exige token Admin (tela Admin).</small></p>' +
+      '<p><button class="acao" id="sincronizar">Sincronizar produtos e categorias de todas as lojas</button> ' +
+      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +
+      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +
+      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +
+      '<div class="linha"><select id="filtro-loja"><option value="">Todas as lojas</option>' +
+      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +
+      '<select id="filtro-categoria"><option value="">Todas as categorias</option>' +
+      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+      '<h3>Categorias por loja/departamento</h3>' + tabela([
+        ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],
+        ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],
+        ['Departamento', (c) => esc(c.departamento || '—')],
+        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +
+      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +
       tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],
         ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],
         ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],
@@ -357,10 +411,12 @@ const TELAS = {
       '<div><button class="acao">Salvar produto</button></div></form>';
     document.getElementById('sincronizar').onclick = async () => {
       try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });
-        Mensagem.ok('Sincronizado: ' + r.gravados + ' produtos (' + r.motos03_itens + ' Motos03 + ' + r.logzz + ' Logzz).');
-        delete CACHE.produtos; TELAS.produtos();
+        Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');
+        delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();
       } catch (e) { Mensagem.erro(e.message); }
     };
+    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };
+    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };
     ligarFormulario('f-produto', async (d) => {
       if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;
       await ObjetoProdutos.salvar(d); TELAS.produtos();
@@ -606,9 +662,129 @@ Object.assign(TELAS, {
   },
 });
 
+Object.assign(TELAS, {
+  async inbox() {
+    let resumo = null, conversas = [], modelos = [], etiquetas = [];
+    try {
+      [resumo, conversas, modelos, etiquetas] = await Promise.all([
+        Transporte.chamar('/api/inbox/resumo'),
+        Transporte.chamar('/api/inbox/conversas?limite=200' +
+          (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +
+          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '')),
+        Transporte.chamar('/api/inbox/modelos'),
+        Transporte.chamar('/api/inbox/etiquetas')]);
+      conversas = conversas.conversas || conversas;
+      modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;
+    } catch (e) {
+      tela().innerHTML = cabecalho('Inbox — mensagens concentradas',
+        'WhatsApp e redes sociais num lugar só.') +
+        '<div class="trava">Para abrir o Inbox, cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
+      return;
+    }
+    const canaisInbox = (resumo && resumo.canais) || [];
+    tela().innerHTML = cabecalho('Inbox — mensagens concentradas',
+      'Conversas do WhatsApp e das redes sociais num lugar só. Resposta nasce rascunho e só envia depois da sua aprovação e com canal conectado — nada de disparo em massa.') +
+      '<div class="cartoes">' +
+      [['Contatos', resumo.contatos || 0], ['Conversas', resumo.conversas || 0],
+       ['Não lidas', resumo.nao_lidas || 0], ['Rascunhos', resumo.rascunhos_aguardando_aprovacao || 0],
+       ['Aprovadas sem enviar', resumo.aprovadas_sem_enviar || 0]]
+        .map(([rot, num]) => '<div class="cartao"><div class="num">' + num + '</div><div class="rot">' + rot + '</div></div>').join('') + '</div>' +
+      '<h3>Estado por canal</h3>' + tabela([
+        ['Canal', (c) => '<strong>' + esc(c.nome || c.canal) + '</strong>'],
+        ['Estado', (c) => seloEstado(c.estado || (c.conectado ? 'vinculado' : 'a_criar'))],
+        ['O que falta', (c) => esc(c.falta || c.motivo || '—')]], canaisInbox) +
+      '<div class="linha"><input id="inbox-busca" placeholder="Buscar contato/conversa" value="' +
+      esc(sessionStorage.getItem('inbox_busca') || '') + '">' +
+      '<select id="inbox-canal"><option value="">Todos os canais</option>' +
+      ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>
+        '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +
+      '</select><button class="acao" id="inbox-buscar">Buscar</button></div>' +
+      '<h3>Conversas</h3><div id="inbox-lista">' + tabela([
+        ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],
+        ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],
+        ['Não lidas', (c) => c.nao_lidas || 0],
+        ['Etiquetas', (c) => esc((c.etiquetas || []).join(', '))],
+        ['Abrir', (c) => '<button class="secundario" data-conversa="' + c.id + '">Abrir conversa</button>']], conversas) + '</div>' +
+      '<div id="inbox-conversa"></div>' +
+      '<h3>Importar contatos (CSV ou vCard)</h3>' +
+      '<p><small>Importar não envia nada: só cadastra contato e conversa. Cole o conteúdo ou escolha o arquivo.</small></p>' +
+      '<form class="grade" id="f-importar"><label>Formato<select name="formato"><option>csv</option><option>vcard</option></select></label>' +
+      '<label>Arquivo<input type="file" id="importar-arquivo"></label>' +
+      '<label class="largo">Conteúdo<textarea name="conteudo" placeholder="nome;telefone;email"></textarea></label>' +
+      '<div><button class="acao">Importar contatos</button></div></form>' +
+      '<h3>Modelos de resposta</h3>' + tabela([
+        ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],
+        ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +
+      '<form class="grade" id="f-modelo"><label>Nome do modelo<input name="nome" required></label>' +
+      '<label class="largo">Texto (use {{primeiro_nome}})<textarea name="texto" required></textarea></label>' +
+      '<div><button class="acao">Salvar modelo</button></div></form>' +
+      '<h3>Etiquetas</h3><p>' + (etiquetas.map((e) => esc(e.nome)).join(' · ') || 'Nenhuma ainda.') + '</p>' +
+      '<form class="grade" id="f-etiqueta"><label>Nova etiqueta<input name="nome" required></label>' +
+      '<div><button class="acao">Salvar etiqueta</button></div></form>';
+    document.getElementById('inbox-buscar').onclick = () => {
+      sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());
+      sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);
+      TELAS.inbox();
+    };
+    tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {
+      try {
+        const conv = await Transporte.chamar('/api/inbox/conversa/' + b.dataset.conversa);
+        const msgs = conv.mensagens || [];
+        document.getElementById('inbox-conversa').innerHTML =
+          '<h3>Conversa — ' + esc(conv.contato_nome || conv.nome || '') + ' (' + esc(conv.canal) + ')</h3>' +
+          (msgs.length ? msgs.map((m) => '<div class="pacote"><strong>' + esc(m.direcao) + '</strong> ' +
+            seloEstado(m.estado) + '<pre>' + esc(m.texto) + '</pre>' +
+            (m.estado === 'rascunho'
+              ? '<button class="secundario" data-aprovar-msg="' + m.id + '">Aprovar resposta</button> ' +
+                '<button class="secundario" data-rejeitar-msg="' + m.id + '">Rejeitar</button>' : '') +
+            '</div>').join('') : '<p class="explica">Sem mensagens ainda.</p>') +
+          '<form class="grade" id="f-rascunho"><label class="largo">Resposta (rascunho — aprova antes de enviar)' +
+          '<textarea name="texto" required></textarea></label>' +
+          '<div><button class="acao">Salvar rascunho</button></div></form>';
+        ligarFormulario('f-rascunho', async (d) => {
+          await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',
+            { method: 'POST', body: JSON.stringify(d) });
+          Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');
+          TELAS.inbox();
+        });
+        tela().querySelectorAll('[data-aprovar-msg]').forEach((x) => x.onclick = async () => {
+          const r = await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.aprovarMsg + '/aprovar',
+            { method: 'POST', body: '{}' });
+          Mensagem.ok(r.mensagem || 'Aprovada sem enviar (canal ainda não conectado).'); TELAS.inbox();
+        });
+        tela().querySelectorAll('[data-rejeitar-msg]').forEach((x) => x.onclick = async () => {
+          await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.rejeitarMsg + '/rejeitar',
+            { method: 'POST', body: '{}' });
+          Mensagem.ok('Rascunho rejeitado.'); TELAS.inbox();
+        });
+      } catch (e) { Mensagem.erro(e.message); }
+    });
+    document.getElementById('importar-arquivo').onchange = async (ev) => {
+      const arq = ev.target.files[0]; if (!arq) return;
+      document.querySelector('#f-importar textarea').value = await arq.text();
+      document.querySelector('#f-importar select').value = /\.vcf$/i.test(arq.name) ? 'vcard' : 'csv';
+    };
+    ligarFormulario('f-importar', async (d) => {
+      const r = await Transporte.chamar('/api/inbox/importar-contatos',
+        { method: 'POST', body: JSON.stringify(d) });
+      Mensagem.ok('Importação: ' + (r.novos ?? 0) + ' contatos, ' +
+        (r.atualizados || 0) + ' atualizados, 0 enviados.');
+      TELAS.inbox();
+    });
+    ligarFormulario('f-modelo', async (d) => {
+      await Transporte.chamar('/api/inbox/modelos', { method: 'POST', body: JSON.stringify(d) });
+      Mensagem.ok('Modelo salvo.'); TELAS.inbox();
+    });
+    ligarFormulario('f-etiqueta', async (d) => {
+      await Transporte.chamar('/api/inbox/etiquetas', { method: 'POST', body: JSON.stringify(d) });
+      Mensagem.ok('Etiqueta salva.'); TELAS.inbox();
+    });
+  },
+});
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
   ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],
-  ['canais','Canais e Contenção'],['admin','Admin Configurações']];
+  ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');
 menu.innerHTML = MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');
 async function abrir(id) {
