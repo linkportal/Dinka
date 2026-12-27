@@ -266,6 +266,7 @@ function aplicarModelo(textoModelo, contato) {
   // para o Renato preencher — nunca inventa preço nem apaga a lacuna.
   const produto = c.produto || d.produto || '';
   const link = c.link || d.link || '';
+  const condicao = c.condicao || d.condicao || '';
   let preco = c.preco != null ? c.preco : d.preco;
   if (typeof preco === 'number' && !Number.isNaN(preco)) {
     preco = 'R$ ' + preco.toFixed(2).replace('.', ',');
@@ -278,7 +279,119 @@ function aplicarModelo(textoModelo, contato) {
     .replace(/\{\{\s*email\s*\}\}/gi, c.email || '')
     .replace(/\{\{\s*produto\s*\}\}/gi, produto || '{{produto}}')
     .replace(/\{\{\s*preco\s*\}\}/gi, preco || '{{preco}}')
-    .replace(/\{\{\s*link\s*\}\}/gi, link || '{{link}}');
+    .replace(/\{\{\s*link\s*\}\}/gi, link || '{{link}}')
+    .replace(/\{\{\s*condicao\s*\}\}/gi, condicao || '{{condicao}}');
+}
+
+// ---- Modelos por produto (v0.8.0) ----
+// Preço/link/condição NÃO ficam escritos no modelo: entram por
+// variável, preenchidos do catálogo (tabela produtos) na hora da
+// prévia/rascunho. Produto sem preço/link conferido no catálogo não
+// gera texto de venda: a falta aparece exata e o rascunho é barrado.
+// Sem promessa irreal: nada de resultado garantido, cura, milagre.
+const MODELOS_PRODUTO_GENERICOS = [
+  { sufixo: 'preço e link',
+    texto: 'Olá, {{primeiro_nome}}! O {{produto}} está por {{preco}}' +
+      ' ({{condicao}}). Esse é o valor da finalização do pedido. ' +
+      'Te passo o link para você conferir com calma, sem compromisso: {{link}}' },
+  { sufixo: 'como funciona',
+    texto: 'Funciona assim, {{primeiro_nome}}: você abre o link do ' +
+      '{{produto}}, confere preço ({{preco}}), condição ({{condicao}}) ' +
+      'e prazo para o seu endereço, e só confirma se estiver tudo ' +
+      'certo para você: {{link}}' },
+  { sufixo: 'dúvida de preço',
+    texto: 'Entendo, {{primeiro_nome}}. O preço que consigo te passar ' +
+      'é o do checkout: {{preco}} ({{condicao}}). Não consigo prometer ' +
+      'desconto além do que aparece na página. Se quiser conferir: {{link}}' },
+  { sufixo: 'pós-venda',
+    texto: 'Olá, {{primeiro_nome}}! Passando para saber se chegou tudo ' +
+      'certinho com o {{produto}} e se precisa de alguma ajuda. Se ' +
+      'tiver qualquer problema, me conta por aqui que eu verifico.' },
+];
+// Textos próprios dos dois produtos Logzz com oferta conferida.
+const MODELOS_PRODUTO_ESPECIFICOS = {
+  aspirador: [
+    { sufixo: 'preço e link',
+      texto: 'Olá, {{primeiro_nome}}! O Aspirador de Pó Portátil está ' +
+        'por {{preco}} ({{condicao}}). É um aspirador pequeno, para a ' +
+        'limpeza rápida do dia a dia — cantos, teclado, carro. Te ' +
+        'passo o link para conferir preço e prazo sem compromisso: {{link}}' },
+    { sufixo: 'paga na entrega',
+      texto: 'Funciona assim: você faz o pedido pelo link e o ' +
+        'pagamento é na entrega ({{condicao}}), pelo valor de ' +
+        '{{preco}}. Confira o total e o prazo para o seu endereço na ' +
+        'finalização antes de confirmar: {{link}}' },
+    { sufixo: 'dúvida de preço',
+      texto: 'Entendo, {{primeiro_nome}}. O preço do checkout é ' +
+        '{{preco}} ({{condicao}}) — é o valor que aparece na ' +
+        'finalização, sem surpresa depois. Se quiser conferir: {{link}}' },
+    { sufixo: 'pós-venda',
+      texto: 'Olá, {{primeiro_nome}}! Chegou tudo certinho com o ' +
+        'Aspirador de Pó Portátil? Se precisar de ajuda com o uso ou ' +
+        'com o pedido, me conta por aqui que eu verifico para você.' },
+  ],
+  progressiva: [
+    { sufixo: 'preço e link',
+      texto: 'Olá, {{primeiro_nome}}! A Progressiva Vegetal Creme ' +
+        '(1 unidade) está por {{preco}} ({{condicao}}). O resultado ' +
+        'varia conforme o tipo de cabelo, então vale ler as instruções ' +
+        'do rótulo antes de usar. Te passo o link para conferir com ' +
+        'calma: {{link}}' },
+    { sufixo: 'paga na entrega',
+      texto: 'Funciona assim: você faz o pedido pelo link e o ' +
+        'pagamento é na entrega ({{condicao}}), pelo valor de ' +
+        '{{preco}}. Confira o total e o prazo para o seu endereço na ' +
+        'finalização antes de confirmar: {{link}}' },
+    { sufixo: 'dúvida de preço',
+      texto: 'Entendo, {{primeiro_nome}}. O preço do checkout é ' +
+        '{{preco}} ({{condicao}}) — é o valor da finalização, sem ' +
+        'surpresa depois. Não consigo prometer resultado nem desconto ' +
+        'além do que está na página. Se quiser conferir: {{link}}' },
+    { sufixo: 'pós-venda',
+      texto: 'Olá, {{primeiro_nome}}! Chegou tudo certinho com a ' +
+        'Progressiva Vegetal Creme? Lembra de seguir as instruções do ' +
+        'rótulo. Se tiver qualquer problema, me conta por aqui.' },
+  ],
+};
+function chaveProdutoEspecifico(produto) {
+  const nome = semAcento(produto && produto.nome);
+  if (nome.includes('aspirador')) return 'aspirador';
+  if (nome.includes('progressiva')) return 'progressiva';
+  return null;
+}
+// Modelos de um produto do catálogo (genéricos ou específicos),
+// com nome pronto para gravar em inbox_modelos.
+function modelosDoProduto(produto) {
+  const especificos = MODELOS_PRODUTO_ESPECIFICOS[
+    chaveProdutoEspecifico(produto)];
+  const lista = especificos || MODELOS_PRODUTO_GENERICOS;
+  return lista.map((m) => ({
+    nome: 'Produto — ' + (produto.nome || 'produto') + ' — ' + m.sufixo,
+    canal: 'whatsapp', texto: m.texto,
+    produto_id: produto.id != null ? produto.id : null,
+    produto_nome: produto.nome || '', fonte: produto.fonte || '',
+  }));
+}
+// O que falta no catálogo para falar de preço/link deste produto.
+function faltasDoProduto(produto) {
+  const falta = [];
+  if (!produto) return ['produto não encontrado no catálogo'];
+  if (produto.preco == null || Number(produto.preco) <= 0)
+    falta.push('preço conferido de "' + produto.nome + '" no catálogo');
+  if (!String(produto.link_checkout || '').trim())
+    falta.push('link de checkout conferido de "' + produto.nome + '"');
+  return falta;
+}
+// Preenche as variáveis do modelo com contato + produto do catálogo.
+function preencherModeloProduto(textoModelo, contato, produto) {
+  const c = Object.assign({}, contato || {});
+  if (produto) {
+    c.produto = produto.nome || '';
+    c.preco = produto.preco != null ? Number(produto.preco) : null;
+    c.link = produto.link_checkout || '';
+    c.condicao = produto.condicao || '';
+  }
+  return aplicarModelo(textoModelo, c);
 }
 
 function normalizarNome(valor) {
@@ -1057,11 +1170,27 @@ function criarInbox(deps) {
           if (!modRows.length) throw erro(404, 'Modelo não encontrado: ' + corpo.modelo_id);
           modelo = modRows[0];
         }
+        // Produto do catálogo: preço/link/condição conferidos entram
+        // por variável; sem preço/link no catálogo, rascunho de venda
+        // é barrado com a falta exata (nunca inventa).
+        let produto = null;
+        const produtoId = corpo.produto_id ||
+          (modelo && modelo.dados && modelo.dados.produto_id);
+        if (produtoId) {
+          const prodRows = await sql(env,
+            'select * from produtos where id = $1',
+            [parseInt(produtoId, 10)]);
+          if (!prodRows.length)
+            throw erro(404, 'Produto não encontrado no catálogo: ' + produtoId);
+          produto = prodRows[0];
+        }
         const texto = String(corpo.texto || '').trim() ||
-          (modelo ? aplicarModelo(modelo.texto, contato) : '');
-        const precoCheckout = corpo.preco_checkout != null ? corpo.preco_checkout
-          : ((conversa.dados || {}).preco_checkout != null
-              ? conversa.dados.preco_checkout : null);
+          (modelo ? preencherModeloProduto(modelo.texto, contato, produto) : '');
+        const precoCheckout = produto && produto.preco != null
+          ? Number(produto.preco)
+          : (corpo.preco_checkout != null ? corpo.preco_checkout
+            : ((conversa.dados || {}).preco_checkout != null
+                ? conversa.dados.preco_checkout : null));
         const canalRow = await canalDaConversa(env, conversa);
         const identicos = await sql(env,
           `select count(*)::int as total from inbox_mensagens
@@ -1086,7 +1215,9 @@ function criarInbox(deps) {
           canal: conversa.canal, external_id: null, direcao: 'saida',
           estado: 'rascunho', autor: 'renato', texto, tipo: 'text',
           modelo_id: modelo ? modelo.id : null,
-          dados: { preco_checkout: precoCheckout, origem: 'inbox' } });
+          dados: { preco_checkout: precoCheckout, origem: 'inbox',
+            produto_id: produto ? produto.id : null,
+            produto_nome: produto ? produto.nome : null } });
         await sql(env,
           `update inbox_conversas set nao_lidas = nao_lidas + $2,
              ultima_mensagem_em = now(), ultima_mensagem_resumo = $3,
@@ -1204,6 +1335,132 @@ function criarInbox(deps) {
         }
         return json(200, { ok: true,
           etiquetas: await etiquetasDaConversa(env, conversaId) });
+      }
+
+      // Modelos por produto do catálogo (v0.8.0): gerados na hora,
+      // com prévia preenchida pelo preço/link/condição conferidos.
+      // Produto sem preço/link: falta exata, sem texto de venda.
+      const mModelosProduto = caminho.match(
+        /^\/api\/inbox\/modelos\/produto\/(\d+)$/);
+      if (mModelosProduto && req.method === 'GET') {
+        const prodRows = await sql(env,
+          'select * from produtos where id = $1',
+          [parseInt(mModelosProduto[1], 10)]);
+        if (!prodRows.length)
+          throw erro(404, 'Produto não encontrado no catálogo: ' +
+            mModelosProduto[1]);
+        const produto = prodRows[0];
+        const falta = faltasDoProduto(produto);
+        return json(200, { ok: true,
+          produto: { id: produto.id, nome: produto.nome,
+            fonte: produto.fonte, preco: produto.preco,
+            link_checkout: produto.link_checkout || '',
+            condicao: produto.condicao || '', ativo: produto.ativo,
+            checkout_conferido_em: (produto.dados &&
+              produto.dados.checkout_conferido_em) || null },
+          falta,
+          modelos: modelosDoProduto(produto).map((m) => Object.assign(
+            {}, m, { previa: preencherModeloProduto(m.texto, {}, produto) })),
+          aviso: falta.length
+            ? 'Falta no catálogo: ' + falta.join('; ') +
+              '. Sem isso, modelo de preço/link não vira rascunho.'
+            : 'Prévia com preço/link do catálogo. Modelo não envia ' +
+              'nada: vira rascunho de uma conversa e espera aprovação. ' +
+              'Sem envio em massa.' });
+      }
+
+      // Prévia preenchida de um modelo (não grava, não envia).
+      if (caminho === '/api/inbox/modelos/preview' && req.method === 'POST') {
+        let textoModelo = String(corpo.texto || '').trim();
+        if (corpo.modelo_id) {
+          const modRows = await sql(env,
+            'select * from inbox_modelos where id = $1',
+            [parseInt(corpo.modelo_id, 10)]);
+          if (!modRows.length)
+            throw erro(404, 'Modelo não encontrado: ' + corpo.modelo_id);
+          textoModelo = textoModelo || modRows[0].texto;
+          if (!corpo.produto_id && modRows[0].dados &&
+              modRows[0].dados.produto_id)
+            corpo.produto_id = modRows[0].dados.produto_id;
+        }
+        if (!textoModelo) throw erro(400, 'Informe modelo_id ou texto');
+        let produto = null;
+        if (corpo.produto_id) {
+          const prodRows = await sql(env,
+            'select * from produtos where id = $1',
+            [parseInt(corpo.produto_id, 10)]);
+          if (!prodRows.length)
+            throw erro(404, 'Produto não encontrado no catálogo: ' +
+              corpo.produto_id);
+          produto = prodRows[0];
+        }
+        let contato = {};
+        if (corpo.conversa_id) {
+          const convRows = await sql(env,
+            'select * from inbox_conversas where id = $1',
+            [parseInt(corpo.conversa_id, 10)]);
+          if (convRows.length) {
+            const ctRows = await sql(env,
+              'select * from inbox_contatos where id = $1',
+              [convRows[0].contato_id]);
+            contato = ctRows[0] || {};
+          }
+        }
+        const previa = preencherModeloProduto(textoModelo, contato, produto);
+        const problemas = validarRascunho(previa, {
+          preco_checkout: produto && produto.preco != null
+            ? Number(produto.preco) : null });
+        const aberta = previa.match(/\{\{\s*[\wÀ-ÿ]+\s*\}\}/);
+        if (aberta) problemas.push('Variável ' + aberta[0] +
+          ' sem preencher: escolha o produto do catálogo ou complete ' +
+          'o texto antes de salvar o rascunho.');
+        return json(200, { ok: true, previa, problemas,
+          falta: produto ? faltasDoProduto(produto) : [],
+          enviado: false,
+          aviso: 'Prévia apenas: nada gravado, nada enviado.' });
+      }
+
+      // Semeia os modelos dos produtos Logzz conferidos (Aspirador e
+      // Progressiva) a partir do catálogo — idempotente por nome+canal,
+      // sem sobrescrever edição. Sem o produto no catálogo, diz a falta.
+      if (caminho === '/api/inbox/modelos/produto-padrao' &&
+          req.method === 'POST') {
+        const produtos = await sql(env,
+          `select * from produtos where fonte = 'logzz' and ativo
+            order by nome`, []);
+        const alvos = produtos.filter((p) =>
+          chaveProdutoEspecifico(p) && !faltasDoProduto(p).length);
+        let criados = 0, total = 0;
+        const nomes = [];
+        for (const produto of alvos) {
+          for (const modelo of modelosDoProduto(produto)) {
+            total++;
+            const problemas = validarRascunho(modelo.texto, {});
+            if (problemas.length) throw erro(422,
+              'Modelo de produto barrado pela contenção ("' +
+              modelo.nome + '"): ' + problemas.join(' '));
+            const rows = await sql(env,
+              `insert into inbox_modelos (nome, canal, texto, ativo, dados)
+               values ($1,$2,$3,$4,$5::jsonb)
+               on conflict (nome, canal) do nothing returning *`,
+              [modelo.nome, modelo.canal, modelo.texto, true,
+               JSON.stringify({ produto_id: modelo.produto_id,
+                 produto_nome: modelo.produto_nome,
+                 fonte: modelo.fonte })]);
+            if (rows.length) criados++;
+            nomes.push(modelo.nome);
+          }
+        }
+        return json(200, { ok: true, criados,
+          existentes: total - criados, total,
+          produtos: alvos.map((p) => p.nome), modelos: nomes,
+          enviados: 0,
+          aviso: alvos.length
+            ? 'Modelos por produto semeados do catálogo. Modelo não ' +
+              'envia nada: só preenche rascunho para aprovação, um ' +
+              'contato por vez (sem massa).'
+            : 'Nenhum produto Logzz com preço/link conferidos no ' +
+              'catálogo: sincronize o catálogo antes de semear.' });
       }
 
       // Semeia os modelos padrão de WhatsApp (idempotente: nome+canal
@@ -1331,5 +1588,8 @@ if (typeof module !== 'undefined' && module.exports) {
     extrairWebhookWhatsApp, validarRascunho, extrairPrecos, aplicarModelo,
     estadoCanalInbox, agruparDuplicados, planejarEnriquecimento,
     contatoMesclado, MODELOS_WHATSAPP_PADRAO,
+    modelosDoProduto, faltasDoProduto, preencherModeloProduto,
+    chaveProdutoEspecifico, MODELOS_PRODUTO_GENERICOS,
+    MODELOS_PRODUTO_ESPECIFICOS,
     LIMITE_IMPORTACAO, ESTADOS_CONVERSA, PROMESSAS_PROIBIDAS };
 }

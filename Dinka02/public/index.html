@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.7.1</span>
+  <span class="selo" id="selo-versao">v0.8.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -419,50 +419,126 @@ const TELAS = {
   },
 
   async marketplaces() {
-    const canais = await ObjetoCanais.porGrupo('marketplaces');
-    tela().innerHTML = cabecalho('Marketplaces',
-      'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +
-      tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],
-        ['Adaptador', (c) => esc(c.adaptador || '—')],
-        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],
-        ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],
-        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],
-        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +
-      '<h3>Recadastrar credencial do canal (Admin)</h3>' +
-      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +
-      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +
-      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +
-      '<form class="grade" id="f-credencial">' +
-      '<label>Canal<select name="canal"><option value="mercadolivre">Mercado Livre</option><option value="nuvemshop">Nuvemshop</option>' +
-      '<option value="bling">Bling</option><option value="wix">Wix</option><option value="shopee">Shopee (leitura)</option></select></label>' +
-      '<label>Token Admin do Motos03<input name="token_motos" type="password" required></label>' +
-      '<label>ID da loja/site/vendedor<input name="site_id"></label>' +
-      '<label class="largo">Credencial<input name="credencial" type="password" required></label>' +
-      '<div><button class="acao">Salvar credencial criptografada</button> ' +
-      '<button class="secundario" type="button" id="testar-canal">Testar conexão</button></div></form>';
-    const chamarMotos = async (rota, corpo, token) => {
-      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
-        body: JSON.stringify(corpo) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));
-      return d;
-    };
-    ligarFormulario('f-credencial', async (d) => {
-      const r = await chamarMotos('/api/canais/credencial',
-        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);
-      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));
-    });
-    document.getElementById('testar-canal').onclick = async () => {
-      const f = document.getElementById('f-credencial');
-      try {
-        const r = await chamarMotos('/api/invoke/channel-sync',
-          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);
-        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));
-      } catch (e) { Mensagem.erro(e.message); }
-    };
+    let dados;
+    try {
+      dados = await Transporte.chamar('/api/dinka02/marketplaces/estado');
+    } catch (e) {
+      tela().innerHTML = cabecalho('Marketplaces — assistente de credenciais',
+        'Passo a passo por canal, um campo por vez.') +
+        '<div class="trava">Não consegui ler o estado dos canais: ' + esc(e.message) +
+        ' Em desenvolvimento o acesso direto é automático; em produção, entre com senha/token Admin.</div>';
+      return;
+    }
+    const registros = dados.canais || [];
+    const seloReal = (estado) => seloEstado(
+      estado === 'conectado' ? 'vinculado'
+      : estado === 'pronto_para_testar' ? 'aguardando_aprovacao'
+      : estado === 'erro' ? 'bloqueado' : 'a_vincular')
+      .replace(/>[^<]*</, '>' + esc(String(estado || 'sem_credencial').replace(/_/g, ' ')) + '<');
+    tela().innerHTML = cabecalho('Marketplaces — assistente de credenciais',
+      'Um canal por vez, um campo por vez, com onde pegar cada dado. ' +
+      'Cada campo salvo fica cifrado e nunca aparece de novo na tela. ' +
+      'Ao completar, o sistema envia a credencial cifrada para a motos03-api ' +
+      'guardar no Neon do Motos — você não cola token de outro sistema aqui.') +
+      (dados.motos_disponivel ? '' :
+        '<div class="trava"><strong>Estado real indisponível agora:</strong> ' +
+        esc((dados.falta_motos || []).join(' ')) +
+        ' Você ainda pode salvar os campos: ficam cifrados aqui e são enviados quando isso for corrigido.</div>') +
+      tabela([['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>' +
+          (c.registro_nome && c.registro_nome !== c.nome ? '<br><small>' + esc(c.registro_nome) + '</small>' : '') +
+          (c.somente_leitura ? '<br><small>somente leitura</small>' : '')],
+        ['Estado real', (c) => seloReal(c.estado_real) +
+          (c.ultimo_teste ? '<br><small>último teste: ' + (c.ultimo_teste.ok ? 'ok' : 'erro') +
+            ' em ' + esc(String(c.ultimo_teste.em || '').slice(0, 16).replace('T', ' ')) + '</small>' : '')],
+        ['O que falta', (c) => esc((c.falta || []).join(' ') || '—')],
+        ['Campos salvos no assistente', (c) => esc(
+          (c.assistente.campos_salvos || []).join(', ') || 'nenhum')],
+        ['Ações', (c) => '<button class="acao" data-assistente="' + c.canal + '|' +
+            (c.channel_site_id || '') + '">Configurar passo a passo</button> ' +
+          '<button class="secundario" data-testar-canal="' + c.canal + '|' +
+            (c.channel_site_id || '') + '">Testar conexão</button>']],
+        registros) +
+      '<div id="assistente-credencial"></div>';
+    tela().querySelectorAll('[data-testar-canal]').forEach((b) =>
+      b.onclick = async () => {
+        const [canal, id] = b.dataset.testarCanal.split('|');
+        try {
+          const r = await Transporte.chamar('/api/dinka02/marketplaces/testar',
+            { method: 'POST', body: JSON.stringify(
+              { canal, channel_site_id: id ? Number(id) : null }) });
+          if (r.ok) Mensagem.ok(r.mensagem);
+          else Mensagem.erro(r.mensagem + ((r.falta || []).length ? ' Falta: ' + r.falta.join(' ') : ''));
+          TELAS.marketplaces();
+        } catch (e) { Mensagem.erro(e.message); }
+      });
+    tela().querySelectorAll('[data-assistente]').forEach((b) =>
+      b.onclick = () => {
+        const [canal, id] = b.dataset.assistente.split('|');
+        const reg = registros.find((c) => c.canal === canal &&
+          String(c.channel_site_id || '') === id);
+        if (reg) desenharAssistente(reg, null);
+      });
+    function desenharAssistente(reg, passoForcado) {
+      const salvos = reg.assistente.campos_salvos || [];
+      const faltando = reg.assistente.faltando || [];
+      let passo = passoForcado != null ? passoForcado
+        : reg.campos.findIndex((c) => faltando.includes(c.chave));
+      if (passo < 0) passo = reg.campos.length - 1;
+      const campo = reg.campos[passo];
+      const jaSalvo = salvos.includes(campo.chave);
+      document.getElementById('assistente-credencial').innerHTML =
+        '<div class="pacote"><h3>' + esc(reg.nome) + ' — passo ' + (passo + 1) +
+        ' de ' + reg.campos.length + ': ' + esc(campo.rotulo) + '</h3>' +
+        '<p class="explica">' + esc(reg.aviso || '') + '</p>' +
+        '<p><strong>Onde pegar:</strong></p><ol>' +
+        campo.onde.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ol>' +
+        (reg.link_autorizacao && campo.chave === 'codigo'
+          ? '<p><a href="' + esc(reg.link_autorizacao) +
+            '" target="_blank" rel="noopener"><strong>Autorizar no Bling</strong></a> ' +
+            '(abre o Bling; depois copie o código que volta no endereço)</p>' : '') +
+        (jaSalvo ? '<p class="aviso">Este campo já está salvo cifrado. ' +
+          'Cole de novo só se quiser trocar o valor.</p>' : '') +
+        '<form class="grade" id="f-campo-canal">' +
+        '<label class="largo">' + esc(campo.rotulo) +
+        (campo.obrigatorio ? '' : ' (opcional)') +
+        '<input name="valor" type="password" autocomplete="off" ' +
+        'placeholder="Cole aqui — use o olhinho para conferir"></label>' +
+        '<div><button class="acao">Salvar este campo cifrado</button> ' +
+        (passo > 0 ? '<button class="secundario" type="button" id="passo-voltar">Voltar</button> ' : '') +
+        (!campo.obrigatorio && passo < reg.campos.length - 1
+          ? '<button class="secundario" type="button" id="passo-pular">Pular este campo</button> ' : '') +
+        '<button class="secundario" type="button" id="assistente-limpar">Recomeçar (apagar campos salvos)</button>' +
+        '</div></form>' +
+        '<p><small>Progresso: ' + reg.campos.map((c) =>
+          (salvos.includes(c.chave) ? '✓ ' : '○ ') + esc(c.rotulo)).join(' · ') +
+        '</small></p></div>';
+      document.getElementById('assistente-credencial')
+        .scrollIntoView({ behavior: 'smooth' });
+      const voltar = document.getElementById('passo-voltar');
+      if (voltar) voltar.onclick = () => desenharAssistente(reg, passo - 1);
+      const pular = document.getElementById('passo-pular');
+      if (pular) pular.onclick = () => desenharAssistente(reg, passo + 1);
+      document.getElementById('assistente-limpar').onclick = async () => {
+        if (!confirm('Apagar os campos temporários salvos de ' + reg.nome +
+            '? Credencial já enviada ao canal não é mexida.')) return;
+        try {
+          const r = await Transporte.chamar('/api/dinka02/marketplaces/limpar',
+            { method: 'POST', body: JSON.stringify({ canal: reg.canal,
+              channel_site_id: reg.channel_site_id }) });
+          Mensagem.ok(r.mensagem); TELAS.marketplaces();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+      ligarFormulario('f-campo-canal', async (d) => {
+        const r = await Transporte.chamar('/api/dinka02/marketplaces/campo',
+          { method: 'POST', body: JSON.stringify({ canal: reg.canal,
+            channel_site_id: reg.channel_site_id, campo: campo.chave,
+            valor: d.valor }) });
+        Mensagem.ok(r.mensagem +
+          ((r.falta || []).length ? ' Falta: ' + r.falta.join(' ') : ''));
+        TELAS.marketplaces();
+      });
+    }
   },
-
   async produtos() {
     const [todosProdutos, lojasP, categoriasP] = await Promise.all([
       ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);
@@ -912,16 +988,17 @@ Object.assign(TELAS, {
 
 Object.assign(TELAS, {
   async inbox() {
-    let resumo = null, conversas = [], modelos = [], etiquetas = [];
+    let resumo = null, conversas = [], modelos = [], etiquetas = [], produtosInbox = [];
     try {
-      [resumo, conversas, modelos, etiquetas] = await Promise.all([
+      [resumo, conversas, modelos, etiquetas, produtosInbox] = await Promise.all([
         Transporte.chamar('/api/inbox/resumo'),
         Transporte.chamar('/api/inbox/conversas?limite=200' +
           (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +
           (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '') +
           (sessionStorage.getItem('inbox_etiqueta') ? '&etiqueta=' + encodeURIComponent(sessionStorage.getItem('inbox_etiqueta')) : '')),
         Transporte.chamar('/api/inbox/modelos'),
-        Transporte.chamar('/api/inbox/etiquetas')]);
+        Transporte.chamar('/api/inbox/etiquetas'),
+        ObjetoProdutos.listar().catch(() => [])]);
       conversas = conversas.conversas || conversas;
       modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;
     } catch (e) {
@@ -964,6 +1041,16 @@ Object.assign(TELAS, {
       '<label>Arquivo<input type="file" id="importar-arquivo"></label>' +
       '<label class="largo">Conteúdo<textarea name="conteudo" placeholder="nome;telefone;email"></textarea></label>' +
       '<div><button class="acao">Importar contatos</button></div></form>' +
+      '<h3>Modelos de resposta por produto</h3>' +
+      '<p><small>Preço, link e condição vêm do catálogo conferido (Aspirador, Progressiva e qualquer produto). ' +
+      'Produto sem preço/link no catálogo não gera texto de venda. Modelo vira rascunho de UMA conversa e espera sua aprovação — sem envio em massa, sem promessa irreal.</small></p>' +
+      '<div class="linha"><select id="inbox-produto-modelo">' +
+      produtosInbox.filter((x) => x.ativo).map((x) =>
+        '<option value="' + x.id + '">' + esc(x.nome) + ' (' + esc(x.fonte || '') +
+        (x.preco != null ? ' · ' + moeda(x.preco) : ' · sem preço conferido') + ')</option>').join('') +
+      '</select><button class="acao" id="inbox-ver-modelos-produto">Ver modelos deste produto</button> ' +
+      '<button class="secundario" id="inbox-semear-produtos">Semear modelos Aspirador e Progressiva</button></div>' +
+      '<div id="inbox-modelos-produto"></div>' +
       '<h3>Modelos de resposta</h3>' + tabela([
         ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],
         ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +
@@ -991,10 +1078,33 @@ Object.assign(TELAS, {
               ? '<button class="secundario" data-aprovar-msg="' + m.id + '">Aprovar resposta</button> ' +
                 '<button class="secundario" data-rejeitar-msg="' + m.id + '">Rejeitar</button>' : '') +
             '</div>').join('') : '<p class="explica">Sem mensagens ainda.</p>') +
-          '<form class="grade" id="f-rascunho"><label class="largo">Resposta (rascunho — aprova antes de enviar)' +
-          '<textarea name="texto" required></textarea></label>' +
-          '<div><button class="acao">Salvar rascunho</button></div></form>';
+          '<form class="grade" id="f-rascunho">' +
+          '<label>Modelo de resposta<select name="modelo_id"><option value="">— escrever do zero —</option>' +
+          modelos.map((m) => '<option value="' + m.id + '">' + esc(m.nome) + '</option>').join('') + '</select></label>' +
+          '<label>Produto do catálogo (preço/link conferidos)<select name="produto_id"><option value="">— nenhum —</option>' +
+          produtosInbox.filter((x) => x.ativo).map((x) =>
+            '<option value="' + x.id + '">' + esc(x.nome) +
+            (x.preco != null ? ' · ' + moeda(x.preco) : ' · sem preço') + '</option>').join('') + '</select></label>' +
+          '<label class="largo">Resposta (rascunho — aprova antes de enviar; nada de disparo em massa)' +
+          '<textarea name="texto"></textarea></label>' +
+          '<div><button class="secundario" type="button" id="rascunho-previa">Preencher com modelo + produto</button> ' +
+          '<button class="acao">Salvar rascunho</button></div></form>';
+        document.getElementById('rascunho-previa').onclick = async () => {
+          const f = document.getElementById('f-rascunho');
+          try {
+            const r = await Transporte.chamar('/api/inbox/modelos/preview',
+              { method: 'POST', body: JSON.stringify({ modelo_id: f.modelo_id.value || null,
+                produto_id: f.produto_id.value || null, conversa_id: conv.id,
+                texto: f.texto.value }) });
+            f.texto.value = r.previa;
+            if ((r.problemas || []).length) Mensagem.erro(r.problemas.join(' '));
+            else Mensagem.ok('Prévia preenchida com preço/link do catálogo. Confira e salve o rascunho.');
+          } catch (e) { Mensagem.erro(e.message); }
+        };
         ligarFormulario('f-rascunho', async (d) => {
+          if (!d.modelo_id) delete d.modelo_id;
+          if (!d.produto_id) delete d.produto_id;
+          if (!d.texto || !d.texto.trim()) delete d.texto;
           await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',
             { method: 'POST', body: JSON.stringify(d) });
           Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');
@@ -1019,6 +1129,19 @@ Object.assign(TELAS, {
     document.getElementById('inbox-modelos-wa').onclick = async () => {
       try { const r = await Transporte.chamar('/api/inbox/modelos/padrao-whatsapp', { method: 'POST', body: '{}' });
         Mensagem.ok('Modelos WhatsApp: ' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam.'); TELAS.inbox();
+      } catch (e) { Mensagem.erro(e.message); } };
+    document.getElementById('inbox-semear-produtos').onclick = async () => {
+      try { const r = await Transporte.chamar('/api/inbox/modelos/produto-padrao', { method: 'POST', body: '{}' });
+        Mensagem.ok(r.aviso + ' (' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam)'); TELAS.inbox();
+      } catch (e) { Mensagem.erro(e.message); } };
+    document.getElementById('inbox-ver-modelos-produto').onclick = async () => {
+      try {
+        const id = document.getElementById('inbox-produto-modelo').value;
+        const r = await Transporte.chamar('/api/inbox/modelos/produto/' + id);
+        document.getElementById('inbox-modelos-produto').innerHTML =
+          '<p class="explica">' + esc(r.aviso) + '</p>' +
+          (r.modelos || []).map((m) => '<div class="pacote"><strong>' + esc(m.nome) +
+            '</strong><pre>' + esc(m.previa) + '</pre></div>').join('');
       } catch (e) { Mensagem.erro(e.message); } };
     document.getElementById('importar-arquivo').onchange = async (ev) => {
       const arq = ev.target.files[0]; if (!arq) return;
@@ -1636,8 +1759,80 @@ function desenharAtalhos(lista) {
 }
 
 
+Object.assign(TELAS, {
+  async relatorio() {
+    const inicio = sessionStorage.getItem('relatorio_inicio') || '';
+    let r;
+    try {
+      r = await Transporte.chamar('/api/dinka02/relatorio/semanal' +
+        (inicio ? '?inicio=' + inicio : ''));
+    } catch (e) {
+      tela().innerHTML = cabecalho('Relatório semanal — vendas e comissões',
+        'Pedidos do ERP, métricas de publicações e comissões Logzz conhecidas.') +
+        '<div class="trava">Não consegui ler o relatório: ' + esc(e.message) + '</div>';
+      return;
+    }
+    const v = r.vendas || {}, pub = r.publicacoes || {}, lg = r.logzz || {};
+    const tm = pub.totais_metricas || {};
+    const somarSemana = (dias) => {
+      const d = new Date(r.semana.inicio + 'T12:00:00Z');
+      d.setUTCDate(d.getUTCDate() + dias);
+      sessionStorage.setItem('relatorio_inicio', d.toISOString().slice(0, 10));
+      TELAS.relatorio();
+    };
+    tela().innerHTML = cabecalho('Relatório semanal — vendas e comissões',
+      r.semana.rotulo + '. Só número registrado: pedido do ERP, métrica manual ' +
+      'de publicação e comissão Logzz conferida por venda. Sem venda registrada, ' +
+      'o relatório mostra zero — nenhuma venda é inventada.') +
+      '<div class="linha"><button class="secundario" id="rel-anterior">← Semana anterior</button> ' +
+      '<button class="secundario" id="rel-atual">Semana atual</button> ' +
+      '<button class="secundario" id="rel-proxima">Próxima semana →</button></div>' +
+      '<div class="cartoes">' +
+      [['Pedidos na semana', v.pedidos_na_semana || 0],
+       ['Valor registrado', moeda(v.valor_registrado)],
+       ['Comissão registrada (pedidos)', moeda(v.comissao_registrada)],
+       ['Publicações na semana', pub.na_semana || 0],
+       ['Cliques (métrica manual)', tm.cliques || 0],
+       ['Comissão Logzz registrada', moeda(lg.comissao_logzz_registrada_na_semana)]]
+        .map(([rot, num]) => '<div class="cartao"><div class="num">' + num +
+          '</div><div class="rot">' + rot + '</div></div>').join('') + '</div>' +
+      '<h3>Vendas — pedidos do ERP</h3><p class="explica">' + esc(v.aviso || '') + '</p>' +
+      tabela([['Data', (x) => esc(x.data)], ['Fonte', (x) => esc(x.fonte)],
+        ['Canal', (x) => esc(x.canal)], ['Produto', (x) => esc(x.produto || '—')],
+        ['Estado', (x) => seloEstado(x.estado)], ['Valor', (x) => moeda(x.valor)],
+        ['Comissão', (x) => moeda(x.comissao)]], v.pedidos || []) +
+      '<h3>Por fonte</h3>' + tabela([['Fonte', (x) => esc(x.fonte)],
+        ['Pedidos', (x) => x.pedidos], ['Valor', (x) => moeda(x.valor)],
+        ['Comissão', (x) => moeda(x.comissao)]], v.por_fonte || []) +
+      '<h3>Publicações e métricas da semana</h3><p class="explica">' + esc(pub.aviso || '') + '</p>' +
+      '<p>Estados: ' + esc(Object.entries(pub.por_estado || {})
+        .map(([k, n]) => k.replace(/_/g, ' ') + ': ' + n).join(' · ') || 'nenhuma publicação na semana') + '</p>' +
+      tabela([['Canal', (x) => esc(x.canal)], ['Registros', (x) => x.registros],
+        ['Visualizações', (x) => x.visualizacoes], ['Cliques', (x) => x.cliques],
+        ['Respostas', (x) => x.respostas], ['Pedidos', (x) => x.pedidos],
+        ['Receita', (x) => moeda(x.receita)]], pub.metricas_por_canal || []) +
+      '<h3>Comissões Logzz conhecidas (por venda)</h3>' +
+      tabela([['Produto', (x) => '<strong>' + esc(x.produto) + '</strong>'],
+        ['Preço no checkout', (x) => moeda(x.preco)],
+        ['Comissão por venda', (x) => moeda(x.comissao_por_venda)],
+        ['Condição', (x) => esc(x.condicao)],
+        ['Checkout conferido em', (x) => esc(x.checkout_conferido_em || '—')]],
+        lg.comissoes_conhecidas_por_venda || []) +
+      '<div class="trava">' + esc(lg.aviso || '') + '</div>' +
+      (r.inbox ? '<h3>Inbox na semana</h3><p>Conversas novas: ' +
+        (r.inbox.conversas_novas || 0) + ' · Rascunhos aguardando aprovação: ' +
+        (r.inbox.rascunhos || 0) + ' · Aprovadas sem enviar: ' +
+        (r.inbox.aprovadas_sem_enviar || 0) + '</p>' : '');
+    document.getElementById('rel-anterior').onclick = () => somarSemana(-7);
+    document.getElementById('rel-proxima').onclick = () => somarSemana(7);
+    document.getElementById('rel-atual').onclick = () => {
+      sessionStorage.removeItem('relatorio_inicio'); TELAS.relatorio();
+    };
+  },
+});
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
+  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
   ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');

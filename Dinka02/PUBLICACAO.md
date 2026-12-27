@@ -194,3 +194,42 @@ Rejeitar; editar aprovada devolve para aguardando aprovação.
 Rotas `GET /api/publicacoes/:id` e `POST /api/publicacoes/:id/editar`.
 Fila Casa Prática da semana registrada aguardando aprovação
 (apresentação sem link, Aspirador, Progressiva), sem postar.
+
+## v0.8.0 (27/12/2026) — Assistente de credenciais, modelos por produto e relatório semanal
+- **Assistente de credenciais marketplaces** (`api/marketplaces.cjs`,
+  tela Marketplaces): passo a passo por canal (Mercado Livre,
+  Nuvemshop, Bling OAuth com link de autorização após o Client ID,
+  Wix, Shopee somente leitura), **um campo por vez** com "onde pegar"
+  em português simples e olhinho. Cada campo salvo fica cifrado
+  AES-256-GCM na `configurar` do Dinka02 (chave interna do
+  assistente) e **nunca volta para a tela**; ao completar, o sistema
+  envia para a motos03-api guardar cifrado em `channel_sites` e
+  apaga o temporário. Estado real e "Testar conexão" vêm da
+  motos03-api (`/api/canais/estado`, channel-sync). A tela não pede
+  mais o token do Motos03: `publicar.cjs` grava o secret
+  `MOTOS_ADMIN_TOKEN` lido por dentro da configurar do Neon motos.
+  Rotas `GET /api/dinka02/marketplaces/estado`,
+  `POST .../campo|testar|limpar` (Admin; acesso direto em
+  desenvolvimento, senha/token em produção).
+- **Modelos de resposta por produto** (Inbox): Aspirador e
+  Progressiva com textos próprios sem promessa irreal, semeados do
+  catálogo (`POST /api/inbox/modelos/produto-padrao`, idempotente) e
+  modelos gerados para qualquer produto do catálogo
+  (`GET /api/inbox/modelos/produto/:id`). Preço/link/condição entram
+  por variável do catálogo conferido; produto sem preço/link (ex.:
+  OAMERICAN FIT) mostra a falta exata e não vira texto de venda.
+  Prévia (`POST /api/inbox/modelos/preview`) não grava nem envia;
+  rascunho com modelo+produto valida o preço contra o catálogo e
+  nasce aguardando aprovação, um contato por vez (sem massa).
+- **Relatório semanal** (`api/relatorio.cjs`, tela própria e
+  `GET /api/dinka02/relatorio/semanal?inicio=`): semana atual
+  segunda–domingo (São Paulo), pedidos do ERP por estado/fonte/canal
+  com valor/comissão registrados, publicações e métricas manuais da
+  semana, comissões Logzz conhecidas por venda (Aspirador R$ 56,00,
+  Progressiva R$ 67,50) como referência e comissão Logzz da semana
+  só de pedido registrado — sem venda registrada, R$ 0 registrado,
+  nenhuma venda inventada.
+- Testes: 23 novos (`test/teste-v080.cjs`) + suíte existente verde.
+  Republicar: `node ferramentas/gerar-worker.cjs &&
+  node ferramentas/publicar.cjs` (preserva secrets/bindings e grava
+  MOTOS_ADMIN_TOKEN por dentro).

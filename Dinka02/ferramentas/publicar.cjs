@@ -34,22 +34,53 @@ function neonApi(metodo, caminho) {
     throw new Error('Neon HTTP ' + (saida && saida.status));
   return saida.dados;
 }
-async function uriDinka02() {
+async function uriProjeto(nomeProjeto, nomeBanco) {
   const lista = neonApi('GET', '/projects?limit=100');
-  const projeto = (lista.projects || []).find((p) => p.name === 'dinka02');
-  if (!projeto) throw new Error('projeto Neon dinka02 não encontrado');
+  const projeto = (lista.projects || []).find((p) => p.name === nomeProjeto);
+  if (!projeto) throw new Error('projeto Neon ' + nomeProjeto + ' não encontrado');
   const branches = neonApi('GET',
     '/projects/' + projeto.id + '/branches').branches || [];
   const branch = branches.find((b) => b.primary) || branches[0];
   const bancos = neonApi('GET', '/projects/' + projeto.id +
     '/branches/' + branch.id + '/databases').databases || [];
-  const banco = bancos.find((b) => b.name === 'dinka02') || bancos[0];
+  const banco = bancos.find((b) => b.name === nomeBanco) || bancos[0];
   const q = '?branch_id=' + encodeURIComponent(branch.id) +
     '&database_name=' + encodeURIComponent(banco.name) +
     '&role_name=' + encodeURIComponent(banco.owner_name || 'neondb_owner');
   const d = neonApi('GET', '/projects/' + projeto.id + '/connection_uri' + q);
   if (!d.uri) throw new Error('Neon não devolveu connection string');
   return d.uri;
+}
+const uriDinka02 = () => uriProjeto('dinka02', 'dinka02');
+// Token Admin da motos03-api (letra A da configurar do projeto Neon
+// motos — tabela com colunas ID/letra/nome/valor/onde,
+// motos), lido por dentro para gravar o secret MOTOS_ADMIN_TOKEN do
+// Worker dinka02: o assistente de credenciais e a sincronização do
+// ERP falam com a motos03-api sem o Renato colar token nenhum.
+// Valor nunca é impresso.
+async function tokenMotos() {
+  const lista = neonApi('GET', '/projects?limit=100');
+  const projeto = (lista.projects || []).find((p) => p.name === 'motos');
+  if (!projeto) return null;
+  const branches = neonApi('GET',
+    '/projects/' + projeto.id + '/branches').branches || [];
+  const branch = branches.find((b) => b.primary) || branches[0];
+  const bancos = neonApi('GET', '/projects/' + projeto.id +
+    '/branches/' + branch.id + '/databases').databases || [];
+  for (const banco of bancos) {
+    try {
+      const q = '?branch_id=' + encodeURIComponent(branch.id) +
+        '&database_name=' + encodeURIComponent(banco.name) +
+        '&role_name=' + encodeURIComponent(banco.owner_name || 'neondb_owner');
+      const d = neonApi('GET', '/projects/' + projeto.id + '/connection_uri' + q);
+      if (!d.uri) continue;
+      const rows = await sqlNeon({ DATABASE_URL: d.uri },
+        "select valor from configurar where nome = 'ADMIN_TOKEN'", []);
+      if (rows.length && rows[0].valor)
+        return await descriptografar({ DATABASE_URL: d.uri }, rows[0].valor);
+    } catch { /* tenta o próximo banco do projeto */ }
+  }
+  return null;
 }
 async function lerConfigurar(uri) {
   const rows = await sqlNeon({ DATABASE_URL: uri },
@@ -104,6 +135,16 @@ async function principal() {
   for (const nome of ['DATABASE_URL', 'ADMIN_TOKEN'])
     await cf(conta, token, 'PUT', '/workers/scripts/dinka02/secrets',
       { name: nome, text: cfg[nome], type: 'secret_text' });
+  const motosToken = await tokenMotos();
+  if (motosToken) {
+    await cf(conta, token, 'PUT', '/workers/scripts/dinka02/secrets',
+      { name: 'MOTOS_ADMIN_TOKEN', text: motosToken, type: 'secret_text' });
+    console.log('secret MOTOS_ADMIN_TOKEN gravado (valor não exibido)');
+  } else {
+    console.log('AVISO: token Admin do Motos03 não encontrado na ' +
+      'configurar do Neon motos; assistente de marketplaces vai ' +
+      'mostrar essa falta exata');
+  }
   await cf(conta, token, 'POST', '/workers/scripts/dinka02/subdomain',
     { enabled: true });
   const sub = await cf(conta, token, 'GET', '/workers/subdomain');
@@ -227,6 +268,32 @@ async function principal() {
     ['Financeiro', 'Importações', 'Assistente IA', 'Auditoria',
      'Vendas e Compras (manual)', 'Marca, Usuários e Atalhos']
       .map((t) => t + '=' + pagina.includes(t)).join(' · '));
+  // v0.8.0: assistente marketplaces (estado real), modelos por
+  // produto semeados do catálogo e relatório semanal.
+  r = await chamar('GET', '/api/dinka02/marketplaces/estado');
+  console.log('marketplaces estado ao vivo: HTTP ' + r.status +
+    ' motos_disponivel=' + r.dados.motos_disponivel + ' canais=' +
+    (r.dados.canais || []).map((c) => c.canal + ':' + c.estado_real +
+      (c.channel_site_id ? '#' + c.channel_site_id : '')).join(' '));
+  r = await chamar('POST', '/api/inbox/modelos/produto-padrao', {});
+  console.log('modelos por produto ao vivo: HTTP ' + r.status +
+    ' criados=' + r.dados.criados + ' existentes=' + r.dados.existentes +
+    ' produtos=' + JSON.stringify(r.dados.produtos));
+  r = await chamar('GET', '/api/dinka02/relatorio/semanal');
+  console.log('relatório semanal ao vivo: HTTP ' + r.status + ' ' +
+    (r.dados.semana && r.dados.semana.rotulo) +
+    ' pedidos=' + (r.dados.vendas && r.dados.vendas.pedidos_na_semana) +
+    ' valor=' + (r.dados.vendas && r.dados.vendas.valor_registrado) +
+    ' comissao_logzz_registrada=' +
+    (r.dados.logzz && r.dados.logzz.comissao_logzz_registrada_na_semana) +
+    ' comissoes_conhecidas=' +
+    JSON.stringify((r.dados.logzz &&
+      r.dados.logzz.comissoes_conhecidas_por_venda || [])
+      .map((c) => c.produto + '=' + c.comissao_por_venda)));
+  const semTokenRel = await fetch(url + '/api/dinka02/relatorio/semanal');
+  console.log('relatório sem token (esperado 401): HTTP ' + semTokenRel.status);
+  const semTokenMkt = await fetch(url + '/api/dinka02/marketplaces/estado');
+  console.log('marketplaces sem token (esperado 401): HTTP ' + semTokenMkt.status);
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);
 

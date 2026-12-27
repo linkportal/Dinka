@@ -19,6 +19,8 @@ const { criarCalendario } = require('./calendario.cjs');
 const { criarErp } = require('./erp.cjs');
 const { criarGestao } = require('./gestao.cjs');
 const { criarConta } = require('./conta.cjs');
+const { criarMarketplaces } = require('./marketplaces.cjs');
+const { criarRelatorio } = require('./relatorio.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 const { criarAcesso } = require('./acesso.cjs');
 
@@ -36,6 +38,8 @@ function montarManipulador() {
   const erp = criarErp({ sql: sqlNeon });
   const gestao = criarGestao({ sql: sqlNeon });
   const conta = criarConta({ sql: sqlNeon, acesso });
+  const marketplaces = criarMarketplaces({ sql: sqlNeon });
+  const relatorio = criarRelatorio({ sql: sqlNeon });
   return async function tratar(reqOriginal, env) {
     // Passe de desenvolvimento vira Admin por dentro nos módulos
     // token-only; rotas sensíveis nunca são traduzidas (acesso.cjs).
@@ -61,6 +65,10 @@ function montarManipulador() {
     r = await gestao.tratar(req, env);
     if (r) return r;
     r = await conta.tratar(req, env);
+    if (r) return r;
+    r = await marketplaces.tratar(req, env);
+    if (r) return r;
+    r = await relatorio.tratar(req, env);
     if (r) return r;
     r = await dinka02.tratar(req, env);
     if (r) return r;

@@ -11,7 +11,7 @@
 
 const CONFIG = {
   servico: 'dinka02',
-  versao: '0.7.1',
+  versao: '0.8.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
     'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',
