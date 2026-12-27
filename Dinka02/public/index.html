@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.9.0</span>
+  <span class="selo" id="selo-versao">v1.0.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -1903,8 +1903,273 @@ Object.assign(TELAS, {
   },
 });
 
+
+// ===== Gestão das Lojas (absorção do Admin do Motos03): produtos,
+// categorias, variações, SKU, imagens, pedidos, clientes, compras,
+// financeiro e canais — escrevendo na origem (Neon motos), com
+// espelho completo no Dinka02. Vitrine e-motos.net.br não muda.
+const ObjetoGestaoLojas = {
+  resumo: () => Transporte.chamar('/api/dinka02/gestao-lojas/resumo'),
+  sincronizarParte: (parte) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/sincronizar',
+    { method: 'POST', body: JSON.stringify({ parte }) }),
+  tabela: (nome, busca) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/tabela/' + nome +
+    '?limite=1000' + (busca ? '&busca=' + encodeURIComponent(busca) : '')),
+  produto: (id) => Transporte.chamar('/api/dinka02/gestao-lojas/produto/' + id),
+  salvarProduto: (d) => Transporte.chamar('/api/dinka02/gestao-lojas/produto',
+    { method: 'POST', body: JSON.stringify(d) }),
+  excluirProduto: (id) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/produto/' + id, { method: 'DELETE' }),
+  salvarCategoria: (d) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/categoria',
+    { method: 'POST', body: JSON.stringify(d) }),
+  excluirCategoria: (id, loja) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/categoria/' + id +
+    '?store_code=' + encodeURIComponent(loja || 'moto'),
+    { method: 'DELETE' }),
+  registro: (tabela, corpo) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/registro/' + tabela,
+    { method: 'POST', body: JSON.stringify(corpo) }),
+};
+function imagemProduto(p) {
+  const m = Array.isArray(p.media) ? p.media : [];
+  const primeira = m.find((x) => x && (x.url || x.src || typeof x === 'string'));
+  if (!primeira) return '';
+  return typeof primeira === 'string' ? primeira : (primeira.url || primeira.src);
+}
+Object.assign(TELAS, {
+  async gestao() {
+    const resumo = await ObjetoGestaoLojas.resumo();
+    const [produtosR, categoriasR] = await Promise.all([
+      ObjetoGestaoLojas.tabela('product_items'),
+      ObjetoGestaoLojas.tabela('product_categories')]);
+    const produtos = produtosR.registros;
+    const categorias = categoriasR.registros;
+    const nomeCat = (id) => {
+      const c = categorias.find((x) => String(x.id) === String(id));
+      return c ? c.name + ' (' + (c.store_code || '') + ')' : '—';
+    };
+    tela().innerHTML = cabecalho('Gestão das Lojas',
+      'Controle total absorvido do Motos03: produtos, categorias, ' +
+      'variações, SKU, imagens, preços, estoque, pedidos, clientes, ' +
+      'compras, financeiro e canais. Salvar aqui escreve na origem ' +
+      '(banco da loja); a vitrine e-motos.net.br continua vendendo.') +
+      '<p>Espelho no Dinka02: <strong>' + resumo.total_tabelas + '/' +
+      resumo.tabelas_esperadas + ' tabelas, ' + resumo.total_registros +
+      ' registros</strong>. <button id="gl-sincronizar">Sincronizar tudo da origem</button> ' +
+      '<span id="gl-sinc-estado"></span></p>' +
+      '<h3>Produtos (' + produtos.length + ')</h3>' +
+      '<p><input id="gl-busca" placeholder="Buscar produto..."> ' +
+      '<button id="gl-novo">Novo produto</button></p><div id="gl-lista">' +
+      tabela([['Foto', (p) => imagemProduto(p)
+          ? '<img src="' + esc(imagemProduto(p)) + '" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px">'
+          : '—'],
+        ['Nome', (p) => '<strong>' + esc(p.name) + '</strong><br><small>' +
+          esc(p.reference || '') + ' · ' + esc(p.store_code || '') + '</small>'],
+        ['Categoria', (p) => esc(nomeCat(p.category_id))],
+        ['Preço', (p) => moeda(p.discount_enabled && p.discount_price
+          ? p.discount_price : p.price)],
+        ['Estoque', (p) => p.stock == null ? '—' : p.stock],
+        ['Estado', (p) => seloEstado(p.status)],
+        ['', (p) => '<button data-gl-editar="' + p.id + '">Ver e ajustar</button>']],
+        produtos) + '</div>' +
+      '<div id="gl-detalhe"></div>' +
+      '<h3>Categorias (' + categorias.length + ')</h3>' +
+      tabela([['Nome', (c) => '<strong>' + esc(c.name) + '</strong>'],
+        ['Departamento', (c) => esc(c.store_code || '')],
+        ['Ordem', (c) => c.sort_order == null ? '—' : c.sort_order],
+        ['', (c) => '<button data-gl-cat-editar="' + c.id + '">Editar</button> ' +
+          '<button data-gl-cat-excluir="' + c.id + '" data-loja="' +
+          esc(c.store_code || 'moto') + '">Excluir</button>']], categorias) +
+      '<form class="grade" id="gl-cat-form"><input type="hidden" name="id">' +
+      '<label>Nome da categoria <input name="name" required></label>' +
+      '<label>Departamento <input name="store_code" value="moto"></label>' +
+      '<label>Ordem <input name="sort_order" type="number" value="0"></label>' +
+      '<button>Salvar categoria</button></form>' +
+      '<h3>Todas as tabelas da loja</h3>' +
+      '<p>Pedidos, clientes, compras, financeiro, canais e o resto: ' +
+      'escolha a tabela, veja os registros e ajuste o registro ' +
+      'selecionado (grava na origem).</p>' +
+      '<p><select id="gl-tabela">' + resumo.tabelas.map((t) =>
+        '<option value="' + esc(t.tabela) + '">' + esc(t.tabela) +
+        ' (' + t.registros + ')</option>').join('') + '</select> ' +
+      '<input id="gl-tabela-busca" placeholder="Buscar..."> ' +
+      '<button id="gl-tabela-ver">Ver registros</button></p>' +
+      '<div id="gl-tabela-lista"></div><div id="gl-registro"></div>';
+
+    document.getElementById('gl-sincronizar').onclick = async () => {
+      const estado = document.getElementById('gl-sinc-estado');
+      try {
+        for (let parte = 1; parte <= resumo.partes; parte++) {
+          estado.textContent = 'sincronizando parte ' + parte + '/' +
+            resumo.partes + '...';
+          await ObjetoGestaoLojas.sincronizarParte(parte);
+        }
+        Mensagem.ok('Sincronização completa da origem para o Dinka02.');
+        TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+    const ligarEditar = () => {
+      document.querySelectorAll('[data-gl-editar]').forEach((b) => {
+        b.onclick = () => editarProdutoGestao(Number(b.dataset.glEditar));
+      });
+    };
+    ligarEditar();
+    document.getElementById('gl-novo').onclick = () => editarProdutoGestao(null);
+    document.getElementById('gl-busca').oninput = async (ev) => {
+      const r = await ObjetoGestaoLojas.tabela('product_items', ev.target.value);
+      document.getElementById('gl-lista').innerHTML = tabela(
+        [['Nome', (p) => '<strong>' + esc(p.name) + '</strong>'],
+         ['Preço', (p) => moeda(p.price)], ['Estoque', (p) => p.stock ?? '—'],
+         ['', (p) => '<button data-gl-editar="' + p.id + '">Ver e ajustar</button>']],
+        r.registros);
+      ligarEditar();
+    };
+    document.querySelectorAll('[data-gl-cat-editar]').forEach((b) => {
+      b.onclick = () => {
+        const c = categorias.find((x) => String(x.id) === b.dataset.glCatEditar);
+        const f = document.getElementById('gl-cat-form');
+        f.id.value = c.id; f.name.value = c.name;
+        f.store_code.value = c.store_code || 'moto';
+        f.sort_order.value = c.sort_order || 0;
+        f.scrollIntoView();
+      };
+    });
+    document.querySelectorAll('[data-gl-cat-excluir]').forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm('Excluir esta categoria na origem? Produtos dela ficam sem categoria.')) return;
+        try {
+          await ObjetoGestaoLojas.excluirCategoria(b.dataset.glCatExcluir, b.dataset.loja);
+          Mensagem.ok('Categoria excluída na origem.'); TELAS.gestao();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+    });
+    ligarFormulario('gl-cat-form', async (d) => {
+      await ObjetoGestaoLojas.salvarCategoria({
+        id: d.id ? Number(d.id) : undefined, name: d.name,
+        store_code: d.store_code || 'moto',
+        sort_order: Number(d.sort_order) || 0 });
+      Mensagem.ok('Categoria salva na origem.'); TELAS.gestao();
+    });
+    document.getElementById('gl-tabela-ver').onclick = async () => {
+      const nome = document.getElementById('gl-tabela').value;
+      const busca = document.getElementById('gl-tabela-busca').value;
+      try {
+        const r = await ObjetoGestaoLojas.tabela(nome, busca);
+        document.getElementById('gl-tabela-lista').innerHTML =
+          '<p>' + r.total + ' registro(s) em ' + esc(nome) + '</p>' +
+          tabela([['ID', (x) => esc(x.id ?? x.key ?? '—')],
+            ['Resumo', (x) => esc(String(x.name || x.nome || x.title ||
+              x.status || x.estado || x.email || '').slice(0, 80))],
+            ['', (x) => '<button data-gl-registro="' +
+              esc(x.id ?? '') + '">Ver e ajustar</button>']], r.registros);
+        document.querySelectorAll('[data-gl-registro]').forEach((b) => {
+          b.onclick = () => {
+            const reg = r.registros.find(
+              (x) => String(x.id) === b.dataset.glRegistro);
+            document.getElementById('gl-registro').innerHTML =
+              '<h4>Registro ' + esc(reg.id) + ' de ' + esc(nome) + '</h4>' +
+              '<textarea id="gl-registro-json" rows="14" style="width:100%">' +
+              esc(JSON.stringify(reg, null, 2)) + '</textarea>' +
+              '<p><button id="gl-registro-salvar">Salvar na origem</button> ' +
+              '<button id="gl-registro-excluir">Excluir na origem</button></p>';
+            document.getElementById('gl-registro-salvar').onclick = async () => {
+              try {
+                const dados = JSON.parse(
+                  document.getElementById('gl-registro-json').value);
+                await ObjetoGestaoLojas.registro(nome,
+                  { acao: 'update', dados, match: { id: reg.id } });
+                Mensagem.ok('Registro salvo na origem.'); TELAS.gestao();
+              } catch (e) { Mensagem.erro(e.message); }
+            };
+            document.getElementById('gl-registro-excluir').onclick = async () => {
+              if (!confirm('Excluir este registro na origem?')) return;
+              try {
+                await ObjetoGestaoLojas.registro(nome,
+                  { acao: 'delete', match: { id: reg.id } });
+                Mensagem.ok('Registro excluído na origem.'); TELAS.gestao();
+              } catch (e) { Mensagem.erro(e.message); }
+            };
+          };
+        });
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  },
+});
+async function editarProdutoGestao(id) {
+  const caixa = document.getElementById('gl-detalhe');
+  let p = { name: '', price: 0, stock: '', status: 'draft',
+    store_code: 'moto', description: '', media: [] };
+  let variantes = []; let skus = [];
+  if (id) {
+    const d = await ObjetoGestaoLojas.produto(id);
+    p = d.produto; variantes = d.variantes || []; skus = d.skus || [];
+  }
+  const imagens = (Array.isArray(p.media) ? p.media : [])
+    .map((m) => typeof m === 'string' ? m : (m.url || m.src || ''))
+    .filter(Boolean).join('\n');
+  caixa.innerHTML = '<h3>' + (id ? 'Produto ' + id : 'Novo produto') + '</h3>' +
+    (imagemProduto(p) ? '<p><img src="' + esc(imagemProduto(p)) +
+      '" alt="" style="max-width:220px;border-radius:8px"></p>' : '') +
+    '<form class="grade" id="gl-produto-form">' +
+    '<label>Nome <input name="name" required value="' + esc(p.name || '') + '"></label>' +
+    '<label>Referência/SKU <input name="reference" value="' + esc(p.reference || '') + '"></label>' +
+    '<label>Departamento <input name="store_code" value="' + esc(p.store_code || 'moto') + '"></label>' +
+    '<label>ID da categoria <input name="category_id" type="number" value="' + esc(p.category_id ?? '') + '"></label>' +
+    '<label>Preço <input name="price" type="number" step="0.01" value="' + esc(p.price ?? 0) + '"></label>' +
+    '<label>Preço com desconto <input name="discount_price" type="number" step="0.01" value="' + esc(p.discount_price ?? '') + '"></label>' +
+    '<label>Desconto ligado <select name="discount_enabled">' +
+      '<option value="">não</option><option value="1"' +
+      (p.discount_enabled ? ' selected' : '') + '>sim</option></select></label>' +
+    '<label>Estoque <input name="stock" type="number" value="' + esc(p.stock ?? '') + '"></label>' +
+    '<label>Estado <select name="status">' +
+      ['active', 'draft', 'inactive'].map((s) => '<option' +
+        (p.status === s ? ' selected' : '') + '>' + s + '</option>').join('') +
+      '</select></label>' +
+    '<label>Descrição <textarea name="description" rows="4">' +
+      esc(p.description || '') + '</textarea></label>' +
+    '<label>Imagens (uma URL por linha) <textarea name="media" rows="3">' +
+      esc(imagens) + '</textarea></label>' +
+    '<label>Variações (JSON) <textarea name="variants" rows="3">' +
+      esc(JSON.stringify(variantes)) + '</textarea></label>' +
+    '<label>SKUs (JSON) <textarea name="skus" rows="3">' +
+      esc(JSON.stringify(skus)) + '</textarea></label>' +
+    '<button>Salvar produto na origem</button>' +
+    (id ? ' <button type="button" id="gl-produto-excluir">Excluir produto</button>' : '') +
+    '</form>';
+  caixa.scrollIntoView();
+  ligarFormulario('gl-produto-form', async (d) => {
+    const produto = Object.assign({}, p, {
+      name: d.name, reference: d.reference || null,
+      store_code: d.store_code || 'moto',
+      category_id: d.category_id ? Number(d.category_id) : null,
+      price: Number(d.price) || 0,
+      discount_price: d.discount_price ? Number(d.discount_price) : null,
+      discount_enabled: !!d.discount_enabled,
+      stock: d.stock === '' ? null : Number(d.stock),
+      status: d.status, description: d.description,
+      media: d.media.split('\n').map((u) => u.trim()).filter(Boolean)
+        .map((url) => ({ url })) });
+    await ObjetoGestaoLojas.salvarProduto({
+      id: id || undefined, store_code: produto.store_code, product: produto,
+      variants: JSON.parse(d.variants || '[]'),
+      skus: JSON.parse(d.skus || '[]') });
+    Mensagem.ok('Produto salvo na origem (vitrine atualiza).');
+    TELAS.gestao();
+  });
+  const btnExcluir = document.getElementById('gl-produto-excluir');
+  if (btnExcluir) btnExcluir.onclick = async () => {
+    if (!confirm('Excluir este produto na origem?')) return;
+    try {
+      await ObjetoGestaoLojas.excluirProduto(id);
+      Mensagem.ok('Produto excluído na origem.'); TELAS.gestao();
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+}
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
+  ['produtos','Produtos'],['gestao','Gestão das Lojas'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
   ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');

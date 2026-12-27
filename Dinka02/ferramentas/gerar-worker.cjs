@@ -37,6 +37,7 @@ const worker =
   embutir('conta.cjs', '__conta', '{ criarConta }') +
   embutir('marketplaces.cjs', '__marketplaces', '{ criarMarketplaces }') +
   embutir('relatorio.cjs', '__relatorio', '{ criarRelatorio }') +
+  embutir('gestao-lojas.cjs', '__gestaoLojas', '{ criarGestaoLojas }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
@@ -52,6 +53,7 @@ const worker =
   'const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon, acesso: __acesso });\n' +
   'const __mktApi = __marketplaces.criarMarketplaces({ sql: __neon.sqlNeon });\n' +
   'const __relApi = __relatorio.criarRelatorio({ sql: __neon.sqlNeon });\n' +
+  'const __gestaoLojasApi = __gestaoLojas.criarGestaoLojas({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(reqOriginal, env) {\n' +
   '  const req = await __acesso.traduzirDesenvolvimento(reqOriginal, env, ["/api/configurar", "/api/modo", "/api/acesso-direto", "/api/dados", "/api/objeto", "/api/dinka02/redefinir-senha", "/api/dinka02/usuarios", "/api/dinka02/trocar-senha"]);\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
@@ -64,6 +66,7 @@ const worker =
   '  r = await __contaApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __mktApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __relApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __gestaoLojasApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +
