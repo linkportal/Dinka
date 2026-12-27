@@ -178,3 +178,19 @@ Admin (letra A) ou login de administrador; salvar chave, aplicar,
 redefinir senha e gerenciar usuários continuam exigindo token/senha
 real mesmo em desenvolvimento. Modo persistido na `configurar`
 (`MODO_PRODUCAO`, desligado por padrão). Acesso direto no topo da página; interruptor na tela Admin Configurações. Republicar: `node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs`.
+
+## v0.7.1 (27/12/2026) — Post editável e fim do falso "demonstração"
+Defeito: sem passe de acesso direto, a leitura de `publicacoes`
+respondia 401 e a tela caía em "demonstração local", barrando
+aprovar/agendar com mensagem errada na nuvem. Correção: em
+desenvolvimento (interruptor de produção desligado) a tela pede o
+acesso direto sozinha e renova em 401 — sem token manual; em
+produção nada é pedido e senha/token seguem exigidos. Erro de
+leitura com banco no ar nunca mais vira demonstração. Novo:
+"Ver e ajustar" em Publicações e clique no título no Calendário
+abrem detalhe editável (produto, título, texto, texto por canal,
+preço, link, canais, data) com Salvar ajustes/Aprovar/Agendar/
+Rejeitar; editar aprovada devolve para aguardando aprovação.
+Rotas `GET /api/publicacoes/:id` e `POST /api/publicacoes/:id/editar`.
+Fila Casa Prática da semana registrada aguardando aprovação
+(apresentação sem link, Aspirador, Progressiva), sem postar.

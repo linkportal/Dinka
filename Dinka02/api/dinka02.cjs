@@ -11,7 +11,7 @@
 
 const CONFIG = {
   servico: 'dinka02',
-  versao: '0.7.0',
+  versao: '0.7.1',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
     'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',
@@ -94,6 +94,70 @@ function criarDinka02(deps) {
         });
       }
 
+      // Detalhe de um post (ver e ajustar): publicação + pacotes por
+      // canal já preparados. Leitura Admin (acesso direto de
+      // desenvolvimento vale; em produção exige senha/token).
+      const mDetalhe = caminho.match(/^\/api\/publicacoes\/(\d+)$/);
+      if (mDetalhe && req.method === 'GET') {
+        exigirAdmin(req, env);
+        const id = parseInt(mDetalhe[1], 10);
+        const rows = await sql(env, 'select * from publicacoes where id = $1', [id]);
+        if (!rows.length) throw erro(404, 'Publicação não encontrada: ' + id);
+        const pacotes = await sql(env,
+          `select pc.*, c.nome as canal_nome, c.tipo as canal_tipo
+             from publicacao_canais pc join canais c on c.id = pc.canal_id
+            where pc.publicacao_id = $1 order by c.id`, [id]);
+        return json(200, { ok: true, publicacao: rows[0], pacotes });
+      }
+
+      // Salvar ajustes de um post. Editar depois de aprovada devolve
+      // para aguardando aprovação (o texto novo precisa ser aprovado
+      // de novo); post publicado/cancelado não edita. Nada posta.
+      const mEditar = caminho.match(/^\/api\/publicacoes\/(\d+)\/editar$/);
+      if (mEditar && req.method === 'POST') {
+        exigirAdmin(req, env);
+        const id = parseInt(mEditar[1], 10);
+        const rows = await sql(env, 'select * from publicacoes where id = $1', [id]);
+        if (!rows.length) throw erro(404, 'Publicação não encontrada: ' + id);
+        const atual = rows[0];
+        if (['publicada', 'cancelada'].includes(atual.estado))
+          throw erro(409, 'Publicação ' + atual.estado + ' não pode ser ajustada.');
+        const texto = (v, padrao) => v === undefined ? padrao : String(v || '');
+        const numero = (v, padrao) => v === undefined || v === '' || v === null
+          ? (v === undefined ? padrao : null) : Number(v);
+        const dados = Object.assign({}, atual.dados || {});
+        if (corpo.textos_por_canal && typeof corpo.textos_por_canal === 'object')
+          dados.textos_por_canal = corpo.textos_por_canal;
+        const canalIds = Array.isArray(corpo.canal_ids)
+          ? corpo.canal_ids.map((n) => parseInt(n, 10)).filter(Boolean)
+          : atual.canal_ids;
+        const voltaAprovacao = ['aprovada', 'agendada', 'preparada_sem_postar']
+          .includes(atual.estado);
+        const upd = await sql(env,
+          `update publicacoes set titulo=$2, texto=$3, categoria=$4,
+             produto_id=$5, preco_checkout=$6, condicao=$7,
+             link_checkout=$8, agendada_para=$9, canal_ids=$10::jsonb,
+             dados=$11::jsonb,
+             estado=case when $12 then 'aguardando_aprovacao' else estado end,
+             aprovada_em=case when $12 then null else aprovada_em end,
+             aprovada_por=case when $12 then '' else aprovada_por end,
+             atualizado_em=now() where id=$1 returning *`,
+          [id, texto(corpo.titulo, atual.titulo) || atual.titulo,
+           texto(corpo.texto, atual.texto), texto(corpo.categoria, atual.categoria),
+           corpo.produto_id === undefined ? atual.produto_id
+             : (corpo.produto_id ? parseInt(corpo.produto_id, 10) : null),
+           numero(corpo.preco_checkout, atual.preco_checkout),
+           texto(corpo.condicao, atual.condicao),
+           texto(corpo.link_checkout, atual.link_checkout),
+           corpo.agendada_para === undefined ? atual.agendada_para
+             : (corpo.agendada_para || null),
+           JSON.stringify(canalIds), JSON.stringify(dados), voltaAprovacao]);
+        return json(200, { ok: true, publicacao: upd[0],
+          mensagem: voltaAprovacao
+            ? 'Ajustes salvos. Como o texto mudou, a publicação voltou para aguardando aprovação. Nada foi postado.'
+            : 'Ajustes salvos, aguardando a sua aprovação. Nada foi postado.' });
+      }
+
       // Aprovar / agendar / montar fila: escrita Admin, com as travas
       // da máquina de estados do orquestrador.
       const mAcao = caminho.match(/^\/api\/publicacoes\/(\d+)\/(aprovar|rejeitar|agendar|montar-fila|cancelar)$/);
@@ -111,6 +175,8 @@ function criarDinka02(deps) {
           const problemas = orq.validarContencao(pub, canaisA, recentes)
             .filter((x) => !x.includes('ainda não foi criado'));
           if (problemas.length) throw erro(422, 'Contenção barrou a aprovação: ' + problemas.join(' '));
+          if (pub.estado === 'rascunho')
+            pub = orq.transitar(pub, 'aguardando_aprovacao');
           pub = orq.transitar(pub, 'aprovada', 'Renato');
           await sql(env,
             'update publicacoes set estado=$2, aprovada_em=$3, aprovada_por=$4, atualizado_em=now() where id=$1',

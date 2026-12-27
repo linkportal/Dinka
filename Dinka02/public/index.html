@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.7.0</span>
+  <span class="selo" id="selo-versao">v0.7.1</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -96,9 +96,37 @@ const Mensagem = {
 };
 
 // ===== Transporte: cada objeto chama a API pelos próprios métodos.
+// Acesso direto de desenvolvimento: com o interruptor de produção
+// DESLIGADO, a tela pede o passe sozinha (sem token manual) e
+// aprovar/agendar/salvar funcionam. Com produção LIGADA, /api/modo
+// diz acessoDireto=false, nada é pedido e senha/token são exigidos.
+let promessaAcessoDireto = null;
+function garantirAcessoDireto() {
+  if (sessionStorage.getItem('dinka02_admin_token') ||
+      sessionStorage.getItem('acesso_desenvolvimento'))
+    return Promise.resolve(true);
+  if (!promessaAcessoDireto) promessaAcessoDireto = (async () => {
+    try {
+      const modo = await (await fetch('/api/modo')).json();
+      if (!modo.acessoDireto) return false; // produção: trava mantida
+      const r = await fetch('/api/acesso-direto',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.acesso) return false;
+      sessionStorage.setItem('acesso_desenvolvimento', d.acesso);
+      const selo = document.getElementById('selo-desenvolvimento');
+      if (selo) selo.hidden = false;
+      const botao = document.getElementById('acesso-direto');
+      if (botao) botao.hidden = true;
+      return true;
+    } catch (e) { return false; }
+  })();
+  return promessaAcessoDireto;
+}
+
 const Transporte = {
   token: () => sessionStorage.getItem('dinka02_admin_token') || '',
-  async chamar(caminho, opcoes) {
+  async chamar(caminho, opcoes, jaTentouAcesso) {
     const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {
       headers: Object.assign({ 'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest' },
@@ -109,6 +137,16 @@ const Transporte = {
         (opcoes && opcoes.headers) || {}),
     }));
     const dados = await r.json().catch(() => ({}));
+    if (r.status === 401 && !jaTentouAcesso &&
+        caminho !== '/api/acesso-direto' && caminho !== '/api/modo') {
+      // Passe vencido/ausente: em desenvolvimento renova sozinho e
+      // repete uma vez; em produção garantirAcessoDireto devolve
+      // false e o 401 aparece como está (senha/token exigidos).
+      sessionStorage.removeItem('acesso_desenvolvimento');
+      promessaAcessoDireto = null;
+      if (await garantirAcessoDireto())
+        return Transporte.chamar(caminho, opcoes, true);
+    }
     if (!r.ok) throw new Error(dados.erro || ('HTTP ' + r.status));
     return dados;
   },
@@ -170,6 +208,21 @@ async function carregar(tabela) {
     CACHE[tabela] = Array.isArray(linhas) ? linhas : [];
     return CACHE[tabela];
   } catch (e) {
+    // Demonstração SÓ sem banco/API (arquivo local, servidor fora).
+    // Na nuvem com banco criado, erro de leitura (ex.: produção sem
+    // senha) aparece como erro de verdade — nunca disfarçado de
+    // demonstração, que era o defeito visto em 27/12.
+    let bancoNoAr = false;
+    try {
+      const h = await (await fetch('/api/health')).json();
+      bancoNoAr = h.database === 'neon conectado';
+    } catch (e2) { /* sem API: demonstração local */ }
+    if (bancoNoAr) {
+      Mensagem.erro('Não consegui ler "' + tabela + '": ' + e.message +
+        ' Se o interruptor de produção estiver ligado, entre com senha/token Admin.');
+      CACHE[tabela] = CACHE[tabela] || [];
+      return CACHE[tabela];
+    }
     MODO_DEMO = true;
     document.getElementById('selo-modo').hidden = false;
     CACHE[tabela] = CACHE[tabela] || structuredClone(DEMO[tabela] || []);
@@ -219,10 +272,13 @@ const ObjetoPublicacoes = {
              problemas_contencao: validarLocal(publicacao, canais) };
   },
   async acao(id, acao, corpo) {
-    if (MODO_DEMO) throw new Error('Demonstração local: aprovar/agendar grava só com o banco Dinka02 criado e token Admin.');
+    if (MODO_DEMO) throw new Error('Sem banco conectado nesta tela (demonstração local): abra o Dinka02 na nuvem para aprovar/agendar de verdade.');
     return Transporte.chamar('/api/publicacoes/' + id + '/' + acao,
       { method: 'POST', body: JSON.stringify(corpo || {}) });
   },
+  detalhe: (id) => Transporte.chamar('/api/publicacoes/' + id),
+  editar: (id, dados) => Transporte.chamar('/api/publicacoes/' + id + '/editar',
+    { method: 'POST', body: JSON.stringify(dados) }),
 };
 
 // Prévia local da adaptação (espelho de api/orquestrador.cjs).
@@ -503,7 +559,7 @@ const TELAS = {
   },
 };
 Object.assign(TELAS, {
-  async orquestrador() {
+  async orquestrador(idAbrir) {
     const [canais, produtos, pubs, fila] = await Promise.all([
       ObjetoCanais.listar(), ObjetoProdutos.listar(),
       ObjetoPublicacoes.listar(), ObjetoPublicacoes.fila()]);
@@ -511,6 +567,12 @@ Object.assign(TELAS, {
     tela().innerHTML = cabecalho('Orquestrador de Publicações',
       'Uma publicação só, adaptada para cada canal: redes sociais, marketplaces e sites. ' +
       'Agenda, fila e estado por rede — tudo aqui, sem postar em lugar nenhum sem a sua aprovação.') +
+      '<div class="trava"><strong>Como ver e ajustar um post:</strong> na lista ' +
+      '<em>Publicações</em> abaixo, clique em <strong>“Ver e ajustar”</strong> no post. ' +
+      'Abre o detalhe editável: título, produto, texto, texto por canal, preço, link, ' +
+      'canais e data. Ajuste e clique em <strong>“Salvar ajustes”</strong>; depois ' +
+      '<strong>“Aprovar”</strong> e, se quiser, <strong>“Agendar”</strong> — tudo no mesmo painel. ' +
+      'No Calendário, clicar no título do post também abre aqui.</div>' +
       '<div class="trava"><strong>Sem aprovação, nada sai.</strong> O fluxo é: rascunho → aguardando aprovação → ' +
       'aprovada → agendada → pacotes preparados por canal (sem postar). Postar de verdade exige canal vinculado ' +
       'e aprovação por canal. Conta nova (Casa Prática) aquece sem link de venda — contenção integrada.</div>' +
@@ -531,19 +593,22 @@ Object.assign(TELAS, {
       '<div class="largo"><button class="acao" type="button" id="pub-preparar">Preparar e ver adaptação por canal</button> ' +
       '<button class="secundario" type="submit">Salvar como aguardando aprovação</button></div></form>' +
       '<div id="pub-previa"></div>' +
-      '<h3>Publicações</h3>' + tabela([
-        ['Título', (p) => '<strong>' + esc(p.titulo) + '</strong><br><small>' + esc(p.texto) + '</small>'],
+      '<h3>Publicações — clique em “Ver e ajustar” para abrir o post</h3>' + tabela([
+        ['Título', (p) => '<button class="secundario" data-ver="' + p.id + '">' +
+          '<strong>' + esc(p.titulo) + '</strong></button><br><small>' + esc(p.texto) + '</small>'],
         ['Estado', (p) => seloEstado(p.estado)],
         ['Agenda', (p) => esc(p.agendada_para || '—')],
-        ['Ações', (p) => p.estado === 'aguardando_aprovacao'
+        ['Ações', (p) => '<button class="acao" data-ver="' + p.id + '">Ver e ajustar</button> ' +
+          (p.estado === 'aguardando_aprovacao'
           ? '<button class="secundario" data-aprovar="' + p.id + '">Aprovar</button> ' +
             '<button class="secundario" data-rejeitar="' + p.id + '">Rejeitar</button>'
           : p.estado === 'aprovada'
             ? '<button class="secundario" data-agendar="' + p.id + '">Agendar</button> ' +
               '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>'
             : p.estado === 'agendada'
-              ? '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>' : '—'],
+              ? '<button class="secundario" data-fila="' + p.id + '">Montar fila (preparar sem postar)</button>' : '')],
       ], pubs) +
+      '<div id="pub-detalhe"></div>' +
       '<h3>Fila — estado por canal</h3>' + tabela([
         ['Canal', (f) => esc(nomeCanal(f.canal_id))],
         ['Estado', (f) => seloEstado(f.estado)],
@@ -614,6 +679,121 @@ Object.assign(TELAS, {
         Mensagem.ok(r.mensagem || 'Fila preparada sem postar.'); TELAS.orquestrador();
       } catch (e) { Mensagem.erro(e.message); }
     });
+
+    // Detalhe editável do post: ver, ajustar, salvar, aprovar,
+    // rejeitar e agendar sem sair do painel.
+    const abrirDetalhe = async (id) => {
+      const caixa = document.getElementById('pub-detalhe');
+      caixa.innerHTML = '<div class="pacote">Abrindo o post…</div>';
+      let pub = pubs.find((x) => String(x.id) === String(id));
+      let pacotes = [];
+      try {
+        const d = await ObjetoPublicacoes.detalhe(id);
+        pub = d.publicacao; pacotes = d.pacotes || [];
+      } catch (e) { if (!pub) { Mensagem.erro(e.message); caixa.innerHTML = ''; return; } }
+      const textosCanal = (pub.dados && pub.dados.textos_por_canal) || {};
+      const canaisDoPost = canais.filter((c) =>
+        (pub.canal_ids || []).map(String).includes(String(c.id)));
+      const paraDataLocal = (v) => v ? String(v).slice(0, 16).replace(' ', 'T') : '';
+      caixa.innerHTML = '<div class="pacote" id="detalhe-post">' +
+        '<h3>Post: ' + esc(pub.titulo) + ' ' + seloEstado(pub.estado) + '</h3>' +
+        '<p class="explica">Ajuste o que quiser e clique em <strong>Salvar ajustes</strong>. ' +
+        'Se já estava aprovada, salvar devolve para aguardando aprovação. Nada é postado aqui.</p>' +
+        '<form class="grade" id="f-detalhe">' +
+        '<label>Produto<select name="produto_id"><option value="">— sem produto —</option>' +
+        produtos.map((pr) => '<option value="' + pr.id + '"' +
+          (String(pr.id) === String(pub.produto_id) ? ' selected' : '') + '>' +
+          esc(pr.nome) + '</option>').join('') + '</select></label>' +
+        '<label>Título<input name="titulo" required value="' + esc(pub.titulo) + '"></label>' +
+        '<label>Categoria<input name="categoria" value="' + esc(pub.categoria || '') + '"></label>' +
+        '<label>Preço do checkout<input name="preco_checkout" type="number" step="0.01" value="' +
+          esc(pub.preco_checkout == null ? '' : pub.preco_checkout) + '"></label>' +
+        '<label>Condição<input name="condicao" value="' + esc(pub.condicao || '') + '"></label>' +
+        '<label>Link do checkout<input name="link_checkout" value="' + esc(pub.link_checkout || '') + '"></label>' +
+        '<label>Data e hora (agendar)<input name="agendada_para" type="datetime-local" value="' +
+          esc(paraDataLocal(pub.agendada_para)) + '"></label>' +
+        '<label class="largo">Texto do post<textarea name="texto" required>' +
+          esc(pub.texto || '') + '</textarea></label>' +
+        '<fieldset class="largo"><legend>Canais deste post</legend>' +
+        canais.map((c) => '<label style="display:inline-block;margin:4px 14px 4px 0">' +
+          '<input type="checkbox" name="canal" value="' + c.id + '" style="width:auto"' +
+          ((pub.canal_ids || []).map(String).includes(String(c.id)) ? ' checked' : '') +
+          '> ' + esc(c.nome) + ' ' + seloEstado(c.estado) + '</label>').join('') + '</fieldset>' +
+        canaisDoPost.map((c) => {
+          const pacote = pacotes.find((x) => String(x.canal_id) === String(c.id));
+          const valor = textosCanal[c.id] || textosCanal[String(c.id)] ||
+            (pacote && pacote.texto_adaptado) || '';
+          return '<label class="largo">Texto para ' + esc(c.nome) +
+            ' (opcional; vazio usa o texto do post adaptado)' +
+            '<textarea name="texto_canal_' + c.id + '">' + esc(valor) + '</textarea></label>';
+        }).join('') +
+        '<div class="largo">' +
+        '<button class="acao" type="submit">Salvar ajustes</button> ' +
+        '<button class="secundario" type="button" id="det-aprovar">Aprovar</button> ' +
+        '<button class="secundario" type="button" id="det-agendar">Agendar na data acima</button> ' +
+        '<button class="secundario" type="button" id="det-rejeitar">Rejeitar</button> ' +
+        '<button class="secundario" type="button" id="det-fechar">Fechar</button>' +
+        '</div></form></div>';
+      caixa.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const lerDetalhe = () => {
+        const form = document.getElementById('f-detalhe');
+        const dados = Object.fromEntries(new FormData(form).entries());
+        dados.canal_ids = [...form.querySelectorAll('input[name=canal]:checked')]
+          .map((i) => Number(i.value));
+        dados.textos_por_canal = {};
+        for (const c of canaisDoPost) {
+          const v = dados['texto_canal_' + c.id];
+          delete dados['texto_canal_' + c.id];
+          if (v && v.trim()) dados.textos_por_canal[c.id] = v;
+        }
+        if (!dados.produto_id) dados.produto_id = null;
+        return dados;
+      };
+      document.getElementById('f-detalhe').onsubmit = async (ev) => {
+        ev.preventDefault();
+        try {
+          const r = await ObjetoPublicacoes.editar(id, lerDetalhe());
+          Mensagem.ok(r.mensagem || 'Ajustes salvos.');
+          TELAS.orquestrador(id);
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+      document.getElementById('det-aprovar').onclick = async () => {
+        if (!confirm('Aprovar este post? Aprovar não posta nada.')) return;
+        try {
+          await ObjetoPublicacoes.editar(id, lerDetalhe());
+          const r = await ObjetoPublicacoes.acao(id, 'aprovar', {});
+          Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador(id);
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+      document.getElementById('det-agendar').onclick = async () => {
+        const dados = lerDetalhe();
+        if (!dados.agendada_para) {
+          Mensagem.erro('Escolha a data e hora no campo "Data e hora (agendar)" e clique de novo.');
+          return;
+        }
+        try {
+          const rEd = await ObjetoPublicacoes.editar(id, dados);
+          const estado = rEd.publicacao && rEd.publicacao.estado;
+          if (estado === 'aguardando_aprovacao' || estado === 'rascunho')
+            await ObjetoPublicacoes.acao(id, 'aprovar', {});
+          const r = await ObjetoPublicacoes.acao(id, 'agendar',
+            { agendada_para: dados.agendada_para });
+          Mensagem.ok('Agendada para ' + dados.agendada_para.replace('T', ' às ') +
+            '. Nada postado.'); TELAS.orquestrador(id);
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+      document.getElementById('det-rejeitar').onclick = async () => {
+        const motivo = prompt('Motivo da rejeição (fica registrado):') || '';
+        try {
+          const r = await ObjetoPublicacoes.acao(id, 'rejeitar', { motivo });
+          Mensagem.ok(r.mensagem); TELAS.orquestrador(id);
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+      document.getElementById('det-fechar').onclick = () => { caixa.innerHTML = ''; };
+    };
+    tela().querySelectorAll('[data-ver]').forEach((b) =>
+      b.onclick = () => abrirDetalhe(b.dataset.ver));
+    if (idAbrir) abrirDetalhe(idAbrir);
   },
 
   async canais() {
@@ -872,14 +1052,17 @@ Object.assign(TELAS, {
         Transporte.chamar('/api/publicacoes/fila')]);
     } catch (e) {
       tela().innerHTML = cabecalho('Calendário de publicações', 'Semana, fila por canal e métricas manuais.') +
-        '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
+        '<div class="trava">Não consegui ler o calendário: ' + esc(e.message) +
+        ' Em desenvolvimento o acesso direto é automático; se a produção estiver ligada, entre com senha/token Admin.</div>';
       return;
     }
     tela().innerHTML = cabecalho('Calendário de publicações',
       'Grade semanal e fila por canal. Métrica é registro manual do que você viu no canal — nada posta sozinho.') +
       (cal.grade || []).map((d) => '<h3>' + esc(d.dia || d.data) + '</h3>' +
         ((d.publicacoes || []).length ? tabela([
-          ['Título', (x) => '<strong>' + esc(x.titulo) + '</strong>'],
+          ['Título (clique para ver e ajustar)', (x) =>
+            '<button class="secundario" data-ver-cal="' + x.id + '"><strong>' +
+            esc(x.titulo) + '</strong></button>'],
           ['Estado', (x) => seloEstado(x.estado)],
           ['Canais', (x) => esc((x.canais || []).map((c) => c.canal_nome || c.nome).join(', '))],
           ['Agendada', (x) => esc(x.agendada_para || '—')]], d.publicacoes)
@@ -898,6 +1081,8 @@ Object.assign(TELAS, {
       '<label>Receita R$<input name="receita" type="number" step="0.01" min="0"></label>' +
       '<label class="largo">Observação<input name="observacao"></label>' +
       '<div><button class="acao">Registrar métrica</button></div></form><div id="metricas-lista"></div>';
+    tela().querySelectorAll('[data-ver-cal]').forEach((b) =>
+      b.onclick = () => TELAS.orquestrador(b.dataset.verCal));
     ligarFormulario('f-metrica', async (d) => {
       const id = d.publicacao_id; delete d.publicacao_id;
       await Transporte.chamar('/api/publicacoes/' + id + '/metricas',
@@ -1485,10 +1670,12 @@ document.getElementById('acesso-direto').onclick = async () => {
     sessionStorage.setItem('acesso_desenvolvimento', r.acesso);
     Mensagem.ok(r.mensagem || 'Acesso direto liberado.');
     atualizarModo(); atualizarCabecalhoConta();
-    abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
+    garantirAcessoDireto().then(() =>
+  abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard'));
   } catch (e) { Mensagem.erro(e.message); }
 };
-aplicarMarca(); atualizarCabecalhoConta(); atualizarModo();
+aplicarMarca(); atualizarCabecalhoConta();
+garantirAcessoDireto().then(() => { atualizarModo(); atualizarCabecalhoConta(); });
 ObjetoConta.atalhos().then((a) => desenharAtalhos(a.atalhos))
   .catch(() => desenharAtalhos(['dashboard', 'produtos', 'orquestrador', 'inbox']));
 abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
