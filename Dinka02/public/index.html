@@ -38,8 +38,8 @@
   input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;
     border:1px solid var(--linha);background:var(--fundo);color:var(--texto);font-size:14px}
   textarea{min-height:84px} .largo{grid-column:1/-1}
-  button.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;
-    padding:10px 16px;font-weight:700;cursor:pointer}
+  button.acao,a.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;
+    padding:10px 16px;font-weight:700;cursor:pointer;display:inline-block}
   button.secundario{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);
     border-radius:8px;padding:8px 12px;cursor:pointer}
   .trava{background:#2a2105;border:1px solid var(--destaque);border-radius:12px;padding:14px 16px;margin:14px 0}
@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.8.0</span>
+  <span class="selo" id="selo-versao">v0.9.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -365,7 +365,15 @@ const ObjetoGestao = {
   assistente: (pergunta) => Transporte.chamar('/api/dinka02/assistente',
     { method: 'POST', body: JSON.stringify({ pergunta }) }),
   auditoria: () => Transporte.chamar('/api/dinka02/auditoria?limite=200'),
-  backup: () => Transporte.chamar('/api/dinka02/backup'),
+};
+// Backup completo (padrão Motos03, framework api/backup.cjs): todas as
+// tabelas de dados menos configurar/credenciais; restaurar por id sem
+// apagar; aviso quando passar de 7 dias sem backup.
+const ObjetoBackup = {
+  diagnose: () => Transporte.chamar('/api/dinka02/backup/diagnose'),
+  exportar: () => Transporte.chamar('/api/dinka02/backup/export'),
+  restaurar: (payload) => Transporte.chamar('/api/dinka02/backup/import',
+    { method: 'POST', body: JSON.stringify({ payload }) }),
 };
 function baixar(nome, texto, tipo) {
   const a = document.createElement('a');
@@ -438,7 +446,7 @@ const TELAS = {
     tela().innerHTML = cabecalho('Marketplaces — assistente de credenciais',
       'Um canal por vez, um campo por vez, com onde pegar cada dado. ' +
       'Cada campo salvo fica cifrado e nunca aparece de novo na tela. ' +
-      'Ao completar, o sistema envia a credencial cifrada para a motos03-api ' +
+      'Ao completar, o sistema envia a credencial cifrada para a motos03 ' +
       'guardar no Neon do Motos — você não cola token de outro sistema aqui.') +
       (dados.motos_disponivel ? '' :
         '<div class="trava"><strong>Estado real indisponível agora:</strong> ' +
@@ -1434,19 +1442,13 @@ TELAS.auditoria = async function () {
   catch (e) { precisaToken('Auditoria', e); return; }
   tela().innerHTML = cabecalho('Auditoria',
     'Registro das ações de gestão (financeiro, importações, backup), absorvido do Dinka01.') +
-    '<p><button class="acao" id="baixar-backup">Baixar backup JSON (sem chaves)</button> ' +
+    '<p><button class="acao" id="baixar-backup">Backup completo (banco + código)</button> ' +
     '<button class="secundario" id="exportar-auditoria">Exportar CSV</button></p>' +
     tabela([['Quando', (x) => esc(String(x.criado_em || '').slice(0, 19).replace('T', ' '))],
       ['Ação', (x) => '<strong>' + esc(x.acao) + '</strong>'],
       ['Detalhe', (x) => esc(x.detalhe)], ['Quem', (x) => esc(x.ator)]],
       dados.entradas || []);
-  document.getElementById('baixar-backup').onclick = async () => {
-    try {
-      const r = await ObjetoGestao.backup();
-      baixar('dinka02-backup.json', JSON.stringify(r, null, 2), 'application/json');
-      Mensagem.ok('Backup gerado: ' + JSON.stringify(r.contagens));
-    } catch (e) { Mensagem.erro(e.message); }
-  };
+  document.getElementById('baixar-backup').onclick = () => abrir('backup');
   document.getElementById('exportar-auditoria').onclick = () => {
     const linhas = [['Quando','Ação','Detalhe','Quem']].concat(
       (dados.entradas || []).map((x) => [x.criado_em, x.acao, x.detalhe, x.ator]));
@@ -1457,6 +1459,76 @@ TELAS.auditoria = async function () {
   };
 };
 
+
+TELAS.backup = async function () {
+  let diag;
+  try { diag = await ObjetoBackup.diagnose(); }
+  catch (e) { precisaToken('Backup', e); return; }
+  const ultimo = diag.ultimo_backup
+    ? new Date(diag.ultimo_backup).toLocaleString('pt-BR') : 'nunca';
+  tela().innerHTML = cabecalho('Backup — banco e código',
+    'Backup completo do Dinka02 (padrão Motos03): todas as tabelas de ' +
+    'dados do Neon, menos a configurar (chaves A–F) e credenciais ' +
+    '(sessões e senhas nunca vão no arquivo). Restaurar atualiza por ' +
+    'id e nunca apaga nada. Guarde os arquivos na pasta de backup da ' +
+    'sua máquina (letra F em Admin Configurações).') +
+    (diag.vencido
+      ? '<div class="trava"><strong>Backup vencido.</strong> ' +
+        esc(diag.aviso) + '</div>'
+      : '<div class="trava">' + esc(diag.aviso) + '</div>') +
+    '<p>Último backup do banco: <strong>' + esc(ultimo) + '</strong> · ' +
+    diag.total_tabelas + ' tabelas · ' + diag.total_registros +
+    ' registros hoje.</p>' +
+    '<p><button class="acao" id="backup-banco">Baixar backup do banco (.json)</button> ' +
+    (diag.codigo && diag.codigo.zip_url
+      ? '<a class="acao" style="text-decoration:none" href="' +
+        esc(diag.codigo.zip_url) + '">Baixar código (.zip do GitHub)</a>'
+      : '') + '</p>' +
+    '<h3>Restaurar backup do banco</h3>' +
+    '<p class="explica">Escolha o arquivo .json gerado aqui. A ' +
+    'restauração atualiza os registros pelo id, insere os que faltam ' +
+    'e não apaga nada. Chaves A–F se recadastram em Admin ' +
+    'Configurações; usuário restaurado redefine a senha.</p>' +
+    '<p><input type="file" id="backup-arquivo" accept=".json,application/json"> ' +
+    '<button class="secundario" id="backup-restaurar">Restaurar arquivo escolhido</button></p>' +
+    '<div id="backup-resultado"></div>' +
+    '<h3>Contagens por tabela (diagnose)</h3>' +
+    tabela([['Tabela', (x) => '<strong>' + esc(x.tabela) + '</strong>'],
+      ['Registros', (x) => x.registros]], diag.tabelas || []) +
+    '<p class="explica">Fora do backup de propósito: ' +
+    esc((diag.fora_do_backup || []).join(', ')) + '.</p>';
+  document.getElementById('backup-banco').onclick = async () => {
+    try {
+      const r = await ObjetoBackup.exportar();
+      const nome = 'dinka02-backup-' +
+        new Date().toISOString().slice(0, 10) + '.json';
+      baixar(nome, JSON.stringify(r, null, 2), 'application/json');
+      Mensagem.ok('Backup gerado: ' + r.total_tabelas + ' tabelas, ' +
+        r.total_registros + ' registros. Guarde na pasta da letra F.');
+      TELAS.backup();
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  document.getElementById('backup-restaurar').onclick = async () => {
+    const arquivo = document.getElementById('backup-arquivo').files[0];
+    if (!arquivo) { Mensagem.erro('Escolha primeiro o arquivo .json do backup.'); return; }
+    let payload;
+    try { payload = JSON.parse(await arquivo.text()); }
+    catch (e) { Mensagem.erro('Arquivo inválido: não é JSON de backup.'); return; }
+    if (!confirm('Restaurar "' + arquivo.name + '"? Atualiza por id, ' +
+        'insere o que falta e não apaga nada.')) return;
+    try {
+      const r = await ObjetoBackup.restaurar(payload);
+      const linhas = Object.entries(r.resultados || {}).map(([t, x]) =>
+        '<li>' + esc(t) + ': ' + x.restaurados + ' restaurado(s)' +
+        (x.erros ? ', ' + x.erros + ' com erro' : '') + '</li>').join('');
+      document.getElementById('backup-resultado').innerHTML =
+        '<div class="pacote"><pre>Restauração concluída: ' +
+        r.total_restaurados + ' registro(s). ' + esc(r.aviso || '') +
+        '</pre><ul>' + linhas + '</ul></div>';
+      Mensagem.ok('Backup restaurado: ' + r.total_restaurados + ' registro(s).');
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+};
 
 // ===== Absorção final do Dinka01: conta, marca, atalhos, notificações,
 // CRUD manual (vendas/compras/categorias/contatos).
@@ -1832,7 +1904,7 @@ Object.assign(TELAS, {
 });
 
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
+  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
   ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');

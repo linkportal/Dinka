@@ -52,11 +52,11 @@ async function uriProjeto(nomeProjeto, nomeBanco) {
   return d.uri;
 }
 const uriDinka02 = () => uriProjeto('dinka02', 'dinka02');
-// Token Admin da motos03-api (letra A da configurar do projeto Neon
+// Token Admin da motos03 (letra A da configurar do projeto Neon
 // motos — tabela com colunas ID/letra/nome/valor/onde,
 // motos), lido por dentro para gravar o secret MOTOS_ADMIN_TOKEN do
 // Worker dinka02: o assistente de credenciais e a sincronização do
-// ERP falam com a motos03-api sem o Renato colar token nenhum.
+// ERP falam com a motos03 sem o Renato colar token nenhum.
 // Valor nunca é impresso.
 async function tokenMotos() {
   const lista = neonApi('GET', '/projects?limit=100');
@@ -124,7 +124,7 @@ async function principal() {
   form.append('metadata', new Blob([JSON.stringify({
     main_module: 'worker.js', compatibility_date: '2025-01-01',
     bindings: [
-      { type: 'service', name: 'API_MOTOS03', service: 'motos03-api' },
+      { type: 'service', name: 'API_MOTOS03', service: 'motos03' },
       { type: 'service', name: 'API_KAIROSS01', service: 'kaiross01' },
       { type: 'service', name: 'API_INVISTATOP01', service: 'invistatop01' }],
     keep_bindings: ['secret_text', 'service'] })],
@@ -196,9 +196,36 @@ async function principal() {
     { pergunta: 'como está o financeiro?' });
   console.log('assistente ao vivo: HTTP ' + r.status + ' — ' +
     String(r.dados.resposta || '').slice(0, 120));
-  r = await chamar('GET', '/api/dinka02/backup');
-  console.log('backup ao vivo: HTTP ' + r.status + ' contagens=' +
-    JSON.stringify(r.dados.contagens));
+  // v0.9.0: backup completo padrão Motos03 (framework api/backup.cjs).
+  // Só contagens no log; dado pessoal do export nunca é impresso.
+  r = await chamar('GET', '/api/dinka02/backup/diagnose');
+  console.log('backup diagnose ao vivo: HTTP ' + r.status +
+    ' tabelas=' + r.dados.total_tabelas +
+    ' registros=' + r.dados.total_registros +
+    ' vencido=' + r.dados.vencido +
+    ' fora=' + JSON.stringify(r.dados.fora_do_backup) +
+    ' contagens=' + JSON.stringify(r.dados.contagens));
+  if (r.status !== 200 || !(r.dados.total_tabelas >= 25) ||
+      !r.dados.contagens || r.dados.contagens.inbox_contatos === undefined ||
+      r.dados.contagens.configurar !== undefined ||
+      r.dados.contagens.sessoes !== undefined)
+    throw new Error('backup diagnose incompleto: ' +
+      JSON.stringify(r.dados.contagens));
+  r = await chamar('GET', '/api/dinka02/backup/export');
+  const exportTexto = JSON.stringify(r.dados);
+  console.log('backup export ao vivo: HTTP ' + r.status +
+    ' tabelas=' + r.dados.total_tabelas +
+    ' registros=' + r.dados.total_registros +
+    ' sem_configurar=' + !r.dados.tabelas.configurar +
+    ' sem_sessoes=' + !r.dados.tabelas.sessoes +
+    ' sem_senha_hash=' + !exportTexto.includes('senha_hash'));
+  if (r.status !== 200 || r.dados.tabelas.configurar ||
+      r.dados.tabelas.sessoes || exportTexto.includes('senha_hash') ||
+      !Array.isArray(r.dados.tabelas.inbox_contatos))
+    throw new Error('backup export incompleto ou com credencial');
+  const semTokenBackup = await fetch(url + '/api/dinka02/backup/diagnose');
+  console.log('backup sem token (esperado 401): HTTP ' +
+    semTokenBackup.status);
   if (idTransacao)
     console.log('apagar transação teste: HTTP ' +
       (await chamar('DELETE', '/api/dinka02/financeiro/' + idTransacao)).status);
@@ -266,6 +293,7 @@ async function principal() {
   const pagina = await (await fetch(url + '/')).text();
   console.log('página contém telas novas: ' +
     ['Financeiro', 'Importações', 'Assistente IA', 'Auditoria',
+     'Backup — banco e código', 'Baixar código (.zip do GitHub)',
      'Vendas e Compras (manual)', 'Marca, Usuários e Atalhos']
       .map((t) => t + '=' + pagina.includes(t)).join(' · '));
   // v0.8.0: assistente marketplaces (estado real), modelos por

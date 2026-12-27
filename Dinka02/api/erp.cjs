@@ -13,7 +13,7 @@
 //   GET  /api/dinka02/crm/funil
 //   POST /api/dinka02/erp/sincronizar-motos
 //        corpo { pedidos:[], compras:[], contatos:[] } já buscados da
-//        motos03-api (order_headers/purchase_orders/clientes), OU sem
+//        motos03 (order_headers/purchase_orders/clientes), OU sem
 //        corpo: busca via binding env.API_MOTOS03 com o token
 //        env.MOTOS_ADMIN_TOKEN. Sem os dois, 422 dizendo o que falta.
 //
@@ -28,7 +28,7 @@ const ESTADOS_PEDIDO = ['novo', 'confirmado', 'enviado', 'entregue', 'cancelado'
 const ESTADOS_COMPRA = ['rascunho', 'pedida', 'parcial', 'recebida', 'cancelada'];
 const ETAPAS_FUNIL = ['novo', 'contato', 'pedido', 'cliente'];
 const LIMITE_ESTOQUE_BAIXO_PADRAO = 5;
-const URL_MOTOS03 = 'https://motos03-api.linkportal.workers.dev';
+const URL_MOTOS03 = 'https://motos03.linkportal.workers.dev';
 
 // Mesmo DDL de db/erp.sql: a sincronização executa antes dos upserts
 // (idempotente), igual ao SQL_CATEGORIAS do catalogo.cjs.
@@ -127,7 +127,7 @@ function mapearEstado(bruto, mapa, padrao) {
   return mapa[chave] || padrao;
 }
 
-// order_headers da motos03-api -> linha de `pedidos` (fonte motos03).
+// order_headers da motos03 -> linha de `pedidos` (fonte motos03).
 // Whitelist: telefone/e-mail/endereço/CPF da origem NÃO entram.
 function mapearPedidoMotos(bruto) {
   const b = bruto || {};
@@ -144,7 +144,7 @@ function mapearPedidoMotos(bruto) {
         + (numero(b.tax_total) || 0) - (numero(b.discount_price) || 0)),
     comissao: numero(pega(b, ['comissao', 'commission'])) || 0,
     dados: {
-      origem: 'motos03-api order_headers',
+      origem: 'motos03 order_headers',
       numero: texto(pega(b, ['numero', 'number', 'code', 'order_number'])) || null,
       estado_origem: estadoOrigem || null,
       cliente_nome: texto(pega(b, ['cliente_nome', 'customer_name', 'nome_cliente', 'recipient', 'nome', 'name'])
@@ -158,7 +158,7 @@ function mapearPedidoMotos(bruto) {
   };
 }
 
-// purchase_orders da motos03-api -> linha de `compras` (fonte motos03).
+// purchase_orders da motos03 -> linha de `compras` (fonte motos03).
 function mapearCompraMotos(bruto) {
   const b = bruto || {};
   const fornecedorObj = (b.fornecedor && typeof b.fornecedor === 'object') ? b.fornecedor
@@ -175,7 +175,7 @@ function mapearCompraMotos(bruto) {
       'delivery_date', 'data_prevista', 'expected_delivery_date'])) || null,
     recebida_em: texto(pega(b, ['recebida_em', 'received_at', 'data_recebimento'])) || null,
     dados: {
-      origem: 'motos03-api purchase_orders',
+      origem: 'motos03 purchase_orders',
       numero: texto(pega(b, ['numero', 'number', 'code', 'order_number'])) || null,
       estado_origem: estadoOrigem || null,
       fornecedor_origem_id: texto(pega(b, ['fornecedor_id', 'supplier_id'])
@@ -468,7 +468,7 @@ function criarErp(deps) {
          (nome, canal, identificador_externo, origem, dados)
        values ($1,'motos',$2,'motos',$3::jsonb) returning id`,
       [nome, identificador,
-       JSON.stringify({ origem: 'motos03-api clientes', cliente_origem_id: origemId })]);
+       JSON.stringify({ origem: 'motos03 clientes', cliente_origem_id: origemId })]);
     return { id: rows[0] && rows[0].id, origem_id: origemId, novo: true };
   }
 
@@ -540,12 +540,12 @@ function criarErp(deps) {
         Authorization: 'Bearer ' + env.MOTOS_ADMIN_TOKEN },
     });
     if (!r || !r.ok) {
-      throw erro(502, 'motos03-api respondeu ' + (r ? r.status : 'sem resposta') +
+      throw erro(502, 'motos03 respondeu ' + (r ? r.status : 'sem resposta') +
         ' em ' + url + ' (confira MOTOS_ADMIN_TOKEN e a rota ' + tabela + ')');
     }
     let dados;
     try { dados = typeof r.text === 'function' ? JSON.parse(await r.text()) : await r.json(); }
-    catch { throw erro(502, 'motos03-api devolveu conteúdo não-JSON em ' + url); }
+    catch { throw erro(502, 'motos03 devolveu conteúdo não-JSON em ' + url); }
     if (Array.isArray(dados)) return dados;
     for (const k of ['dados', 'items', tabela]) {
       if (dados && Array.isArray(dados[k])) return dados[k];
@@ -577,14 +577,14 @@ function criarErp(deps) {
     }
     const faltando = [];
     if (!env.MOTOS_ADMIN_TOKEN) {
-      faltando.push('env.MOTOS_ADMIN_TOKEN (secret do Worker com o token Admin da motos03-api)');
+      faltando.push('env.MOTOS_ADMIN_TOKEN (secret do Worker com o token Admin da motos03)');
     }
     if (!env.API_MOTOS03 || typeof env.API_MOTOS03.fetch !== 'function') {
-      faltando.push('env.API_MOTOS03 (service binding para a motos03-api)');
+      faltando.push('env.API_MOTOS03 (service binding para a motos03)');
     }
     if (faltando.length) {
       throw erro(422, 'Sem corpo com { pedidos, compras, contatos }, a sincronização ' +
-        'busca direto na motos03-api, mas falta: ' + faltando.join(' e ') +
+        'busca direto na motos03, mas falta: ' + faltando.join(' e ') +
         '. Configure o que falta ou envie as listas já buscadas no corpo.');
     }
     const [pedidos, compras] = await Promise.all([

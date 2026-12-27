@@ -7,10 +7,10 @@
 // do Neon do Dinka02, numa chave interna do assistente — o valor
 // nunca volta para a tela, nunca vai para log/chat. Quando todos os
 // campos obrigatórios estão salvos, o sistema monta a credencial e
-// envia para a motos03-api (binding API_MOTOS03 + secret
+// envia para a motos03 (binding API_MOTOS03 + secret
 // MOTOS_ADMIN_TOKEN), que grava cifrada em channel_sites no Neon do
 // Motos; aí a cópia temporária daqui é apagada. Testar conexão e o
-// estado real vêm da motos03-api (/api/canais/estado e
+// estado real vêm da motos03 (/api/canais/estado e
 // /api/invoke/channel-sync) — nada é fingido: sem binding/token, a
 // resposta diz exatamente o que falta e o campo continua guardado.
 //
@@ -22,7 +22,7 @@
 //   POST /api/dinka02/marketplaces/limpar  { canal, channel_site_id? }
 'use strict';
 
-const URL_MOTOS03 = 'https://motos03-api.linkportal.workers.dev';
+const URL_MOTOS03 = 'https://motos03.linkportal.workers.dev';
 
 // Catálogo do assistente: ordem dos passos, onde pegar cada dado em
 // português simples e o que é obrigatório. `secreto` = campo de
@@ -131,7 +131,7 @@ function completo(canal, salvos) {
   return camposFaltando(canal, salvos).length === 0;
 }
 
-// Monta o corpo que a motos03-api espera em /api/canais/credencial.
+// Monta o corpo que a motos03 espera em /api/canais/credencial.
 function montarCredencial(canal, valores) {
   const v = valores || {};
   if (canal === 'mercadolivre')
@@ -246,13 +246,13 @@ function criarMarketplaces(deps) {
       [chaveStaging(canal, channelSiteId)]);
   }
 
-  // Fala com a motos03-api pelo binding (cloud) ou fetch (local).
+  // Fala com a motos03 pelo binding (cloud) ou fetch (local).
   // Sem token do Motos, devolve a falta exata — nunca finge sucesso.
   async function chamarMotos(env, metodo, rota, corpo) {
     if (!env.MOTOS_ADMIN_TOKEN) {
       return { ok: false, status: 503, falta: [
         'Secret MOTOS_ADMIN_TOKEN no Worker dinka02 (token Admin da ' +
-        'motos03-api, letra A da configurar do Motos03). Republicar ' +
+        'motos03, letra A da configurar do Motos03). Republicar ' +
         'com ferramentas/publicar.cjs grava esse secret por dentro, ' +
         'sem você colar nada.'] };
     }
@@ -268,13 +268,13 @@ function criarMarketplaces(deps) {
       else r = await fetch(URL_MOTOS03 + rota, init);
     } catch (e) {
       return { ok: false, status: 502,
-        erro: 'Falha falando com a motos03-api: ' + e.message };
+        erro: 'Falha falando com a motos03: ' + e.message };
     }
     const dados = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, dados };
   }
 
-  // Estado real por canal: registros da motos03-api (channel_sites)
+  // Estado real por canal: registros da motos03 (channel_sites)
   // + campos do assistente já salvos aqui (só os nomes, nunca valor).
   async function estado(env) {
     const remoto = await chamarMotos(env, 'GET', '/api/canais/estado');
@@ -289,7 +289,7 @@ function criarMarketplaces(deps) {
         estado: remoto.ok ? 'sem_registro' : 'indisponivel',
         falta: remoto.ok
           ? ['Criar o canal ' + def.nome + ' em channel_sites do Motos03']
-          : (remoto.falta || [remoto.erro || 'motos03-api indisponível']),
+          : (remoto.falta || [remoto.erro || 'motos03 indisponível']),
         ultimo_teste: null, somente_leitura: def.somente_leitura }];
       for (const reg of lista) {
         const staging = await lerStaging(env, canal,
@@ -327,7 +327,7 @@ function criarMarketplaces(deps) {
     return { ok: true, canais,
       motos_disponivel: remoto.ok,
       ...(remoto.ok ? {} : { falta_motos: remoto.falta ||
-        [remoto.erro || 'motos03-api indisponível'] }),
+        [remoto.erro || 'motos03 indisponível'] }),
       aviso: 'Valor de credencial nunca aparece aqui: só estado, ' +
         'o que falta e quais campos já foram salvos.' };
   }
@@ -361,7 +361,7 @@ function criarMarketplaces(deps) {
           'Próximo passo: ' + (proximo ? proximo.rotulo : faltando[0]) + '.' });
     }
 
-    // Completo: monta e envia para a motos03-api guardar cifrado em
+    // Completo: monta e envia para a motos03 guardar cifrado em
     // channel_sites. Sem channel_site_id não há onde gravar lá.
     if (!channelSiteId) {
       return Object.assign(base, { enviado: false, falta: [
@@ -386,9 +386,9 @@ function criarMarketplaces(deps) {
       return Object.assign(base, { enviado: false,
         falta: envio.falta || [(envio.dados &&
           (envio.dados.erro || envio.dados.mensagem)) ||
-          envio.erro || ('motos03-api HTTP ' + envio.status)],
+          envio.erro || ('motos03 HTTP ' + envio.status)],
         mensagem: 'Campos salvos cifrados aqui, mas o envio para a ' +
-          'motos03-api não completou. Nada foi perdido: corrija a ' +
+          'motos03 não completou. Nada foi perdido: corrija a ' +
           'falta e salve o último campo de novo para reenviar.' });
     }
     await apagarStaging(env, canal, channelSiteId);

@@ -1,6 +1,6 @@
 // Testes do catálogo multi-loja — sem banco, sem rede.
 // Fixtures resumidas de respostas reais conferidas em 27/12/2026:
-// motos03-api 85 itens/45 categorias, kaiross01 /api/products 12,
+// motos03 85 itens/45 categorias, kaiross01 /api/products 12,
 // invistatop01 /api/properties 8 imóveis exemplos (fixture é só formato).
 // Rodar: node test/teste-catalogo.cjs
 'use strict';
@@ -81,7 +81,7 @@ const ROTAS_OK = {
 (async () => {
   await ok('FONTES: URLs reais das 4 lojas, Logzz sem catálogo público', () => {
     assert.strictEqual(cat.FONTES.motos03.produtosUrl,
-      'https://motos03-api.linkportal.workers.dev/api/dados/product_items');
+      'https://motos03.linkportal.workers.dev/api/dados/product_items');
     assert.strictEqual(cat.FONTES.kaiross01.produtosUrl,
       'https://kaiross01.linkportal.workers.dev/api/products');
     assert.strictEqual(cat.FONTES.invistatop01.produtosUrl,
@@ -233,7 +233,7 @@ const ROTAS_OK = {
     });
     assert.strictEqual(r.ok, true, JSON.stringify(r.erros));
     assert.strictEqual(viaBinding.length, 2);
-    assert(!viaFetch.some((u) => u.includes('motos03-api')), viaFetch.join(','));
+    assert(!viaFetch.some((u) => u.includes('motos03.linkportal')), viaFetch.join(','));
   });
 
   console.log('\n' + passou + ' testes passaram.');

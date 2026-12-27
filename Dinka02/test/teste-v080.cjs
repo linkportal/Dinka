@@ -1,6 +1,6 @@
 // Testes v0.8.0 — assistente de credenciais marketplaces, modelos
 // de resposta por produto e relatório semanal. Sem banco, sem rede
-// (motos03-api falsa via binding), sem enviar/postar nada.
+// (motos03 falsa via binding), sem enviar/postar nada.
 // Rodar: node test/teste-v080.cjs
 'use strict';
 const assert = require('assert');
@@ -161,7 +161,7 @@ async function principal() {
       mkt.camposFaltando('bling', ['client_id', 'client_secret', 'refresh_token']), []);
     assert(mkt.completo('mercadolivre', ['seller_id', 'access_token']));
   });
-  await ok('montarCredencial: formato de cada canal p/ motos03-api', () => {
+  await ok('montarCredencial: formato de cada canal p/ motos03', () => {
     assert.deepStrictEqual(
       mkt.montarCredencial('mercadolivre', { seller_id: '9', access_token: 'T' }),
       { credencial: 'T', site_id: '9' });
@@ -180,7 +180,7 @@ async function principal() {
   const api = mkt.criarMarketplaces({ sql: banco.sql });
   const env = Object.assign({}, ENV, { API_MOTOS03: { fetch: motos.fetch } });
 
-  await ok('estado: real da motos03-api + campos do assistente, sem valor', async () => {
+  await ok('estado: real da motos03 + campos do assistente, sem valor', async () => {
     const r = await api.tratar(req('GET', '/api/dinka02/marketplaces/estado'), env);
     assert.strictEqual(r.status, 200);
     const d = await r.json();
@@ -209,7 +209,7 @@ async function principal() {
     const guardado = [...banco.configurar.values()].join(' ');
     assert(guardado.includes('enc:v1:'), 'campo cifrado na configurar');
     assert(!guardado.includes('123456'), 'valor em claro na configurar');
-    // segundo campo completa e envia para a motos03-api
+    // segundo campo completa e envia para a motos03
     r = await api.tratar(req('POST', '/api/dinka02/marketplaces/campo',
       { canal: 'mercadolivre', channel_site_id: 11, campo: 'access_token',
         valor: 'TOKEN-SECRETO-ML' }), env);

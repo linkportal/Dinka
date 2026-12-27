@@ -1,5 +1,5 @@
 // Sincronização de catálogo das lojas para o Dinka02 — lógica pura.
-// Fonte Motos03: API pública motos03-api (product_items/product_categories).
+// Fonte Motos03: API pública motos03 (product_items/product_categories).
 // Fonte Logzz: somente fatos conferidos na conta/checkout; sem inventar.
 'use strict';
 
@@ -28,7 +28,7 @@ function mapearProdutoMotos(item, categoriasPorId) {
     origem_id: String(item.id),
     ativo: item.status === 'active',
     dados: {
-      origem: 'motos03-api product_items',
+      origem: 'motos03 product_items',
       brand: item.brand || null,
       category_id: item.category_id || null,
       stock: numero(item.stock),

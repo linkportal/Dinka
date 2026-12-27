@@ -32,6 +32,9 @@ marca/settings, atalhos, notificações — absorção final do Dinka01 na
 v0.6.0; primeiro usuário nasce com o token Admin e a senha que o Renato
 definir) ·
 **Orquestrador de Publicações** · Calendário e Métricas · Inbox (modelos de resposta por produto, preço/link do catálogo) · **Relatório semanal** (vendas/comissões registradas, sem inventar) ·
+**Backup** (v0.9.0, padrão Motos03: todas as tabelas de dados menos
+configurar/credenciais, restaurar por id sem apagar, diagnose de
+contagens, aviso de 7 dias, baixar código .zip do GitHub) ·
 Canais e Contenção (Casa Prática, marketplaces, 4 sites tipo Wix) ·
 Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca
 exibido). Erro fica fixo e copiável; sucesso some em 6 segundos.
@@ -57,7 +60,8 @@ com os dados do seed marcados na tela: nada é gravado, nada é postado.
 
 - Cloudflare Worker (`worker.js`, gerado por
   `ferramentas/gerar-worker.cjs`) + Neon Postgres próprio do projeto.
-- Framework comum embutido em `api/` (`nucleo`, `configurar`, `neon`)
+- Framework comum embutido em `api/` (`nucleo`, `configurar`, `neon`,
+  `acesso`, `generica`, `backup`)
   + `api/orquestrador.cjs` (lógica pura, testável) + `api/dinka02.cjs`
   (rotas próprias). Leitura pública só de lojas/canais/produtos;
   escrita só Admin; tabela `configurar` bloqueada na API genérica.

@@ -233,3 +233,23 @@ Fila Casa Prática da semana registrada aguardando aprovação
   Republicar: `node ferramentas/gerar-worker.cjs &&
   node ferramentas/publicar.cjs` (preserva secrets/bindings e grava
   MOTOS_ADMIN_TOKEN por dentro).
+
+## v0.9.0 (27/12/2026) — Backup completo padrão Motos03
+- Módulo reutilizável do framework `api/backup.cjs` (`criarBackup`),
+  copiado idêntico do framework-renato: exporta **todas** as tabelas
+  de dados do Neon dinka02, menos `configurar` (chaves A–F) e
+  credenciais (`sessoes` fora; colunas senha/hash/token fora,
+  inclusive em JSONB). Antes o backup herdado do Dinka01 exportava
+  só 6 tabelas com colunas parciais e não restaurava.
+- Rotas Admin (acesso direto em desenvolvimento; produção exige
+  token): `GET /api/dinka02/backup/export`,
+  `POST /api/dinka02/backup/import` (upsert por id, nunca apaga,
+  sequência reajustada), `GET /api/dinka02/backup/diagnose` (só
+  contagens), `GET /api/dinka02/backup/estado` (aviso de 7 dias).
+- Tela **Backup**: baixar BD (.json), baixar código (.zip do GitHub
+  `linkportal/Dinka`), restaurar arquivo, aviso de backup vencido e
+  contagens por tabela. Pacote completo guardado na máquina do
+  Renato em `_Bak/backup-completo-2026-12-27/` (BD, zip,
+  COMO-RESTAURAR.md, MANIFESTO com SHA-256).
+- Testes: `test/teste-backup.cjs` (26) + framework
+  `test/teste-backup.cjs`.

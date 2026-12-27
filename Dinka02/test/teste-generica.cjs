@@ -45,10 +45,10 @@ async function ok(nome, fn) { await fn(); passou++; console.log('ok -', nome); }
     let d = await r.json();
     assert.strictEqual(r.status, 200);
     assert.strictEqual(d.servico, 'dinka02');
-    assert.strictEqual(d.versao, '0.8.0');
+    assert.strictEqual(d.versao, '0.9.0');
     assert.strictEqual(d.database, 'neon conectado');
     r = await api.tratar(req('GET', '/api/versao'), env);
-    assert.deepStrictEqual(await r.json(), { versao: '0.8.0', servico: 'dinka02' });
+    assert.deepStrictEqual(await r.json(), { versao: '0.9.0', servico: 'dinka02' });
   });
 
   await ok('registro /api/objetos lista os 6 objetos', async () => {

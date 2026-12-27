@@ -23,6 +23,30 @@ const { criarMarketplaces } = require('./marketplaces.cjs');
 const { criarRelatorio } = require('./relatorio.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 const { criarAcesso } = require('./acesso.cjs');
+const { criarBackup } = require('./backup.cjs');
+
+// Backup padrão Motos03 (framework api/backup.cjs): todas as tabelas
+// de dados menos configurar/credenciais, restaurar por id sem apagar,
+// diagnose de contagens, aviso de 7 dias e zip do código no GitHub.
+// Acesso direto de desenvolvimento vale (passe traduzido por dentro);
+// produção ligada exige token Admin de verdade.
+function exigirAdminBackup(req, env) {
+  if (!env.ADMIN_TOKEN)
+    throw Object.assign(new Error(
+      'ADMIN_TOKEN não configurado no servidor; backup desligado'),
+      { status: 503 });
+  const cab = req.headers.get('x-admin-token') ||
+    (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!cab || cab !== env.ADMIN_TOKEN)
+    throw Object.assign(new Error(
+      'Backup exige Admin: em desenvolvimento a tela abre sozinha com ' +
+      'acesso direto; em produção, cole o token do Admin (letra A).'),
+      { status: 401 });
+}
+async function auditarBackup(env, acao, detalhe) {
+  await sqlNeon(env, 'insert into auditoria (acao, detalhe) values ($1,$2)',
+    [acao, detalhe || '']);
+}
 
 const pagina = fs.readFileSync(
   path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
@@ -40,6 +64,10 @@ function montarManipulador() {
   const conta = criarConta({ sql: sqlNeon, acesso });
   const marketplaces = criarMarketplaces({ sql: sqlNeon });
   const relatorio = criarRelatorio({ sql: sqlNeon });
+  const backup = criarBackup({ sql: sqlNeon, servico: config.servico,
+    versao: config.versao, caminhoBase: '/api/dinka02/backup',
+    exigirAdmin: exigirAdminBackup, auditar: auditarBackup,
+    codigo: { repo: 'linkportal/Dinka', branch: 'main' } });
   return async function tratar(reqOriginal, env) {
     // Passe de desenvolvimento vira Admin por dentro nos módulos
     // token-only; rotas sensíveis nunca são traduzidas (acesso.cjs).
@@ -61,6 +89,8 @@ function montarManipulador() {
     r = await calendario.tratar(req, env);
     if (r) return r;
     r = await erp.tratar(req, env);
+    if (r) return r;
+    r = await backup.tratar(req, env);
     if (r) return r;
     r = await gestao.tratar(req, env);
     if (r) return r;

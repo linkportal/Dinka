@@ -1,5 +1,5 @@
 // Testes da Gestão absorvida do Dinka01 (financeiro/importações/IA/
-// auditoria/backup) com SQL falso em memória.
+// auditoria) com SQL falso em memória. Backup: test/teste-backup.cjs.
 'use strict';
 const assert = require('assert');
 const { criarGestao, resumirFinanceiro, resumirImportacoes,
@@ -150,9 +150,8 @@ async function principal() {
     .some((e) => e.acao === 'financeiro.criar') &&
     aud.entradas.some((e) => e.acao === 'importacao.editar'));
   r = await chamar('GET', '/api/dinka02/backup', undefined, admin);
-  const backup = await r.json();
-  ok('backup sem configurar', backup.contagens.lojas === 1 &&
-    !backup.configurar && !backup.credenciais);
+  ok('backup saiu da gestão (módulo do framework, teste-backup.cjs)',
+    r === null);
   r = await chamar('DELETE', '/api/dinka02/financeiro/1', undefined, admin);
   ok('excluir transação', r.status === 200 && estado.financeiro.length === 0);
 

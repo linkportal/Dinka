@@ -2,7 +2,8 @@
 // Financeiro (transações, saldo, contas, CSV na tela), Importações
 // (carga/alfândega/custo total), Assistente IA (respostas calculadas
 // sobre os dados reais, sem inventar número), Auditoria (registro das
-// ações de gestão) e Backup JSON (sem configurar nem credencial).
+// ações de gestão). Backup completo é o módulo do framework
+// (api/backup.cjs, padrão Motos03) — rotas /api/dinka02/backup/*.
 // Rotas TODAS só Admin. Mesmo código no Node local e no Worker.
 'use strict';
 
@@ -231,8 +232,7 @@ function criarGestao(deps) {
     const ehGestao = caminho.startsWith(base + 'financeiro') ||
       caminho.startsWith(base + 'importacoes') ||
       caminho.startsWith(base + 'auditoria') ||
-      caminho.startsWith(base + 'assistente') ||
-      caminho.startsWith(base + 'backup');
+      caminho.startsWith(base + 'assistente');
     if (!ehGestao) return null;
     try {
       if (req.method === 'OPTIONS') return json(204, {});
@@ -411,32 +411,6 @@ function criarGestao(deps) {
         });
       }
 
-      // ---- Backup JSON (Dinka01) — sem configurar/credencial ----
-      if (caminho === base + 'backup' && req.method === 'GET') {
-        const [lojas, canais, produtos, publicacoes, financeiro,
-          importacoes] = await Promise.all([
-          sql(env, 'select id, nome, tipo, url, plataforma, estado, observacao from lojas order by id', []),
-          sql(env, 'select id, nome, tipo, grupo, papel, estado, observacao from canais order by id', []),
-          sql(env, `select id, nome, categoria, preco, comissao, fonte,
-                      link_checkout, condicao, ativo from produtos order by id`, []),
-          sql(env, `select id, titulo, texto, categoria, estado, canal_ids,
-                      agendada_para from publicacoes order by id`, []),
-          sql(env, 'select * from financeiro_transacoes order by id', []),
-          sql(env, 'select * from importacoes order by id', []),
-        ]);
-        await auditar(env, 'backup.gerar',
-          'lojas=' + lojas.length + ' produtos=' + produtos.length);
-        return json(200, {
-          gerado_em: new Date().toISOString(), origem: 'dinka02',
-          aviso: 'Backup sem tabela configurar e sem credenciais.',
-          contagens: { lojas: lojas.length, canais: canais.length,
-            produtos: produtos.length, publicacoes: publicacoes.length,
-            financeiro_transacoes: financeiro.length,
-            importacoes: importacoes.length },
-          lojas, canais, produtos, publicacoes,
-          financeiro_transacoes: financeiro, importacoes,
-        });
-      }
       return json(404, { erro: 'Rota de gestão não encontrada: ' + caminho });
     } catch (e) {
       return json(e.status || 500, { erro: e.message || 'Erro interno' });

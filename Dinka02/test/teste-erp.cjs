@@ -215,7 +215,7 @@ function req(caminho, opcoes) {
 }
 
 // Fixtures no formato order_headers/purchase_orders (campos em inglês,
-// como nas outras tabelas da motos03-api) + dado pessoal que NÃO pode
+// como nas outras tabelas da motos03) + dado pessoal que NÃO pode
 // ser copiado.
 const PEDIDOS_MOTOS = [
   { id: 501, number: 'PED-501', status: 'delivered', total: '29990.00',

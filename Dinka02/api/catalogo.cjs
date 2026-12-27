@@ -3,7 +3,7 @@
 // a rota /api/dinka02/sincronizar passa a chamar sincronizarCatalogo.
 //
 // Fontes conferidas ao vivo em 27/12/2026 (só GET público):
-// - Motos03:    motos03-api /api/dados/product_items (85) e
+// - Motos03:    motos03 /api/dados/product_items (85) e
 //               /api/dados/product_categories (45; departamento =
 //               store_code: moto, bike, imoveis, joias, calcados,
 //               eroticos, empilhadeiras).
@@ -39,9 +39,9 @@ try {
 const FONTES = {
   motos03: {
     loja: 'Motos03',
-    base: 'https://motos03-api.linkportal.workers.dev',
-    produtosUrl: 'https://motos03-api.linkportal.workers.dev/api/dados/product_items',
-    categoriasUrl: 'https://motos03-api.linkportal.workers.dev/api/dados/product_categories',
+    base: 'https://motos03.linkportal.workers.dev',
+    produtosUrl: 'https://motos03.linkportal.workers.dev/api/dados/product_items',
+    categoriasUrl: 'https://motos03.linkportal.workers.dev/api/dados/product_categories',
     binding: 'API_MOTOS03', // service binding quando env tiver
   },
   kaiross01: {
@@ -105,7 +105,7 @@ function mapearCategoriaMotos(cat) {
     departamento: texto((cat && (cat.store_code || cat.brand)) || ''),
     ativo: true,
     dados: {
-      origem: 'motos03-api product_categories',
+      origem: 'motos03 product_categories',
       brand: (cat && cat.brand) || null,
       store_code: (cat && cat.store_code) || null,
       sort_order: numero(cat && cat.sort_order),
@@ -123,7 +123,7 @@ function mapearProdutoMotos(item, categoriasPorId) {
   const cat = categoriasPorId && categoriasPorId[String(item.category_id)];
   // Item sem categoria na origem (category_id nulo/órfão): categoria
   // real do departamento, nunca o brand cru ("moto"). A correção na
-  // origem é a ação corrigir_categorias_orfas da motos03-api; aqui é
+  // origem é a ação corrigir_categorias_orfas da motos03; aqui é
   // a rede de segurança da sincronização, com a marca em dados.
   const categoriaCorrigida = !cat;
   const categoria = (cat && (cat.nome || cat)) ||
@@ -141,7 +141,7 @@ function mapearProdutoMotos(item, categoriasPorId) {
     origem_id: texto(item.id),
     ativo: item.status === 'active',
     dados: {
-      origem: 'motos03-api product_items',
+      origem: 'motos03 product_items',
       brand: item.brand || null,
       store_code: item.store_code || null,
       departamento: texto((cat && cat.departamento) || item.store_code || ''),
