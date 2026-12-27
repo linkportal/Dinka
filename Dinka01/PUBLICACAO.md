@@ -1,4 +1,4 @@
-# Dinka01 — publicado (27/12/2026, v1.1.0)
+# Dinka01 — publicado (27/12/2026, v1.2.0)
 
 - **Site/API**: https://dinka01.linkportal.workers.dev
   (`/api/versao` 1.1.0, `/api/health` neon conectado com contagens,
@@ -26,3 +26,14 @@
 ## Republicar
 `node ferramentas/gerar-worker.cjs && node ferramentas/migrar-e-publicar.cjs`
 (idempotente; relê a configurar, republica e verifica ao vivo).
+
+## v1.2.0 (27/12/2026) — Olhinho, acesso direto e interruptor de produção
+Padrão novo para todos os projetos (framework-renato/docs/PADRAO.md):
+olhinho mostrar/ocultar em todo campo de senha; botão "Acesso direto
+(desenvolvimento)" sem senha enquanto desenvolve; interruptor
+"Desenvolvimento acabou / produção" no Admin — ligado, o acesso
+direto some e a senha/token é exigida. Interruptor só muda com token
+Admin (letra A) ou login de administrador; salvar chave, aplicar,
+redefinir senha e gerenciar usuários continuam exigindo token/senha
+real mesmo em desenvolvimento. Modo persistido na `configurar`
+(`MODO_PRODUCAO`, desligado por padrão). Acesso direto na tela de login; interruptor na tela Chaves A–F. Republicar sem remigrar: `node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs`.

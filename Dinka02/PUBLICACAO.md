@@ -167,3 +167,14 @@
   públicos 109.
 - Republicar: `node ferramentas/gerar-worker.cjs &&
   node ferramentas/publicar.cjs` (lê A/B/D/E da configurar por dentro).
+
+## v0.7.0 (27/12/2026) — Olhinho, acesso direto e interruptor de produção
+Padrão novo para todos os projetos (framework-renato/docs/PADRAO.md):
+olhinho mostrar/ocultar em todo campo de senha; botão "Acesso direto
+(desenvolvimento)" sem senha enquanto desenvolve; interruptor
+"Desenvolvimento acabou / produção" no Admin — ligado, o acesso
+direto some e a senha/token é exigida. Interruptor só muda com token
+Admin (letra A) ou login de administrador; salvar chave, aplicar,
+redefinir senha e gerenciar usuários continuam exigindo token/senha
+real mesmo em desenvolvimento. Modo persistido na `configurar`
+(`MODO_PRODUCAO`, desligado por padrão). Acesso direto no topo da página; interruptor na tela Admin Configurações. Republicar: `node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs`.

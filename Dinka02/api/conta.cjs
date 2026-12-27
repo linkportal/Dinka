@@ -273,6 +273,7 @@ const publico = (u) => ({ id: Number(u.id), nome: u.nome, email: u.email,
 
 function criarConta(deps) {
   const sql = deps.sql;
+  const acessoModo = deps.acesso || null; // acesso direto/produção
   let schemaPronto = false;
   async function garantirSchema(env) {
     if (schemaPronto) return;
@@ -326,17 +327,25 @@ function criarConta(deps) {
   async function acesso(req, env, nivel) {
     const tokenAdmin = ehTokenAdmin(req, env);
     const usuario = tokenAdmin ? null : await usuarioDaSessao(req, env);
-    const ehAdmin = tokenAdmin || (usuario && usuario.perfil === 'admin');
+    // Acesso direto de desenvolvimento (padrão 27/12/2026): vale como
+    // Admin para trabalhar; em produção não vale. Gerenciar usuários
+    // e trocar senha continuam exigindo token/senha real (abaixo).
+    const desenvolvimento = !tokenAdmin && !usuario && acessoModo
+      ? await acessoModo.ehDesenvolvimento(req, env).catch(() => false)
+      : false;
+    const ehAdmin = tokenAdmin || desenvolvimento ||
+      (usuario && usuario.perfil === 'admin');
     if (nivel === 'admin' && !ehAdmin)
       throw erro(401, 'Exige token Admin (letra A) ou login de administrador');
-    if (nivel === 'logado' && !tokenAdmin && !usuario)
+    if (nivel === 'logado' && !tokenAdmin && !usuario && !desenvolvimento)
       throw erro(401, 'Faça login ou cole o token Admin na tela Admin');
     if (usuario && !tokenAdmin &&
         ['POST', 'PUT', 'DELETE'].includes(req.method) &&
         req.headers.get('x-requested-with') !== 'XMLHttpRequest')
       throw erro(403, 'Requisição não autorizada (CSRF)');
-    return { tokenAdmin, usuario, ehAdmin,
-      ator: usuario ? usuario.nome : 'Admin (token)' };
+    return { tokenAdmin, usuario, ehAdmin, desenvolvimento,
+      ator: usuario ? usuario.nome
+        : (desenvolvimento ? 'Desenvolvimento' : 'Admin (token)') };
   }
   async function auditar(env, ator, acao, detalhe) {
     try {
@@ -437,8 +446,11 @@ function criarConta(deps) {
       }
       if (caminho === base + 'me' && req.method === 'GET') {
         const usuario = await usuarioDaSessao(req, env);
+        const desenvolvimento = !usuario && acessoModo
+          ? await acessoModo.ehDesenvolvimento(req, env).catch(() => false)
+          : false;
         return json(200, { usuario: usuario ? publico(usuario) : null,
-          token_admin: ehTokenAdmin(req, env) });
+          token_admin: ehTokenAdmin(req, env), desenvolvimento });
       }
 
       // ---- primeiro usuário / redefinir senha com token Admin ----
@@ -502,6 +514,10 @@ function criarConta(deps) {
       const mUsuario = caminho.match(/^\/api\/dinka02\/usuarios(?:\/(\d+))?$/);
       if (mUsuario) {
         const ac = await acesso(req, env, 'admin');
+        if (ac.desenvolvimento)
+          throw erro(403, 'Gerenciar usuários exige token Admin (letra A) ' +
+            'ou login de administrador com senha — o acesso direto de ' +
+            'desenvolvimento não faz isso.');
         const id = mUsuario[1] ? Number(mUsuario[1]) : null;
         if (req.method === 'GET' && !id) {
           const rows = await sql(env,

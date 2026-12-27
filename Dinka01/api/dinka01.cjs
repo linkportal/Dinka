@@ -8,7 +8,7 @@
 // POST /api/redefinir-senha. Nenhuma senha padrão existe neste código.
 'use strict';
 
-const CONFIG = { servico: 'dinka01', versao: '1.1.0' };
+const CONFIG = { servico: 'dinka01', versao: '1.2.0' };
 const COLECOES = ['shortcuts', 'notifications', 'categories', 'products',
   'contacts', 'sales', 'purchases', 'conversations', 'channels',
   'marketplaces', 'imports', 'transactions'];
@@ -18,6 +18,9 @@ const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
 function criarDinka01(deps) {
   const sql = deps.sqlNeon;
   const seed = deps.seed || {};
+  // Acesso direto de desenvolvimento + interruptor de produção
+  // (padrão 27/12/2026, api/acesso.cjs do framework-renato).
+  const acesso = deps.acesso || null;
 
   function json(status, corpo, extra) {
     return new Response(JSON.stringify(corpo), {
@@ -75,9 +78,10 @@ function criarDinka01(deps) {
     }
     return out;
   }
-  const publico = (u) => ({ id: Number(u.id), name: u.name, email: u.email, role: u.role });
+  const publico = (u) => ({ id: Number(u.id), name: u.name, email: u.email,
+    role: u.role, desenvolvimento: Boolean(u.desenvolvimento) });
 
-  async function usuarioDaSessao(req, env) {
+  async function usuarioRealDaSessao(req, env) {
     const token = cookies(req)[COOKIE];
     if (!token || !env.DATABASE_URL) return null;
     const rows = await sql(env,
@@ -87,6 +91,23 @@ function criarDinka01(deps) {
       [await sha256(token), Date.now()]);
     const u = rows[0];
     return u && u.active ? u : null;
+  }
+  // Sessão de verdade ou, em desenvolvimento, o passe de acesso
+  // direto como Admin sintético. Em produção o passe não vale.
+  async function usuarioDaSessao(req, env) {
+    const real = await usuarioRealDaSessao(req, env);
+    if (real) return real;
+    if (acesso && await acesso.ehDesenvolvimento(req, env).catch(() => false))
+      return { id: 0, name: 'Desenvolvimento', email: '', role: 'admin',
+        active: true, desenvolvimento: true };
+    return null;
+  }
+  // Rotas que a sessão de desenvolvimento nunca faz: exigem senha/
+  // token real (segredo não enfraquece, ninguém trava o Renato fora).
+  function barrarDesenvolvimento(usuario, oQue) {
+    if (usuario && usuario.desenvolvimento)
+      throw erro(403, oQue + ' exige login com senha ou token Admin ' +
+        '(letra A) — o acesso direto de desenvolvimento não faz isso.');
   }
   async function auditar(env, usuario, action, detail) {
     try {
@@ -186,6 +207,16 @@ function criarDinka01(deps) {
         return json(200, { ok: true, versao: CONFIG.versao, database: banco,
           escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)',
           contagens });
+      }
+
+      if (acesso && (caminho === '/api/modo' ||
+          caminho === '/api/acesso-direto')) {
+        const rModo = await acesso.tratar(req, env, {
+          autenticadoReal: async (r2, env2) => {
+            const u = await usuarioRealDaSessao(r2, env2);
+            return Boolean(u && u.role === 'admin');
+          } });
+        if (rModo) return rModo;
       }
 
       const corpo = metodo === 'GET' ? {} : await req.json().catch(() => ({}));
@@ -295,6 +326,7 @@ function criarDinka01(deps) {
           savedAt: new Date().toISOString() });
       }
       if (caminho === '/api/reset' && metodo === 'POST') {
+        barrarDesenvolvimento(usuario, 'Restaurar a demonstração');
         if (usuario.role !== 'admin')
           throw erro(403, 'Restaurar a demonstração exige administrador.');
         await gravarEstado(env, JSON.parse(JSON.stringify(seed)));
@@ -311,6 +343,7 @@ function criarDinka01(deps) {
         return json(200, { ok: true, data: dados, revision: nova });
       }
       if (caminho === '/api/change-password' && metodo === 'POST') {
+        barrarDesenvolvimento(usuario, 'Trocar senha');
         const rows = await sql(env, 'select * from users where id = $1', [usuario.id]);
         if (!(await conferirSenha(rows[0], corpo.current || '')))
           throw erro(400, 'Senha atual incorreta.');
@@ -326,6 +359,7 @@ function criarDinka01(deps) {
 
       const mUsuarios = caminho.match(/^\/api\/users(?:\/(\d+))?$/);
       if (mUsuarios) {
+        barrarDesenvolvimento(usuario, 'Gerenciar usuários');
         if (usuario.role !== 'admin')
           throw erro(403, 'Acesso restrito a administradores.');
         const id = mUsuarios[1] ? Number(mUsuarios[1]) : null;

@@ -6,6 +6,7 @@
   let chaves = [];
   let erroFixo = "";
   let sucesso = "";
+  let modo = null; // { producao, desenvolvimento, acessoDireto }
 
   function token() { return sessionStorage.getItem("dinka01_admin_token") || ""; }
   async function chamar(caminho, opcoes) {
@@ -23,6 +24,7 @@
       const dados = await chamar("/api/configurar");
       chaves = dados.chaves || [];
     } catch (e) { erroFixo = e.message; chaves = []; }
+    try { modo = await chamar("/api/modo"); } catch (e) { modo = null; }
     App.render();
   }
   function mostrarSucesso(msg) {
@@ -56,19 +58,50 @@
           U.esc(sucesso) + "</p></div></div>" : "") +
         '<div class="card"><div class="card-body">' +
         "<h3>Token Admin (letra A) para abrir esta tela</h3>" +
-        '<div class="field"><input type="password" id="admin-token" value="' +
-        U.esc(token()) + '" placeholder="Cole o token Admin" autocomplete="off"></div>' +
+        '<div class="field"><input type="password" id="admin-token" placeholder="' +
+        (token() ? "Token já guardado nesta aba — cole só para trocar" : "Cole o token Admin") +
+        '" autocomplete="off"></div>' +
         '<button class="btn" data-action="usar-token">Usar token e carregar</button> ' +
         '<button class="btn btn-ghost" data-action="aplicar-chaves">Aplicar nas plataformas</button>' +
         "<p><small>Aplicar grava DATABASE_URL e ADMIN_TOKEN como secrets do Worker dinka01, lendo da Configurar por dentro.</small></p>" +
+        "</div></div>" +
+        '<div class="card"><div class="card-body">' +
+        "<h3>Desenvolvimento / Produção</h3>" +
+        "<p>" + (modo
+          ? (modo.producao
+            ? "Modo <strong>PRODUÇÃO</strong>: acesso direto desligado, senha/token exigidos."
+            : "Modo <strong>DESENVOLVIMENTO</strong>: botão de acesso direto sem senha liberado na tela de entrada.")
+          : "Conferindo o modo… (clique em Usar token e carregar)") + "</p>" +
+        '<label><input type="checkbox" id="interruptor-producao"' +
+        (modo && modo.producao ? " checked" : "") +
+        '> <strong>Desenvolvimento acabou / produção</strong> — ligue quando for vender: ' +
+        "o acesso direto some e a senha passa a ser exigida.</label>" +
+        "<p><small>O interruptor só muda com o token Admin (letra A) guardado acima " +
+        "ou login de administrador com senha. Salvar chave e aplicar também continuam " +
+        "pedindo o token, mesmo em desenvolvimento.</small></p>" +
+        '<button class="btn" data-action="salvar-modo">Salvar interruptor</button>' +
         "</div></div>" + cartoes;
     },
-    mount: function () { if (token() && !chaves.length && !erroFixo) carregar(); },
+    mount: function () { if (!chaves.length && !erroFixo) carregar(); },
     actions: {
       "usar-token": function () {
-        sessionStorage.setItem("dinka01_admin_token",
-          document.getElementById("admin-token").value.trim());
+        const valor = document.getElementById("admin-token").value.trim();
+        if (valor) sessionStorage.setItem("dinka01_admin_token", valor);
         carregar();
+      },
+      "salvar-modo": async function () {
+        const producao = document.getElementById("interruptor-producao").checked;
+        if (!confirm(producao
+          ? "Ligar PRODUÇÃO? O acesso direto some na hora e a senha passa a ser exigida."
+          : "Voltar para DESENVOLVIMENTO? O botão de acesso direto sem senha volta.")) {
+          App.render(); return;
+        }
+        try {
+          const dados = await chamar("/api/modo", { method: "POST",
+            body: JSON.stringify({ producao: producao }) });
+          modo = dados;
+          mostrarSucesso(dados.mensagem || "Modo salvo.");
+        } catch (e) { erroFixo = e.message; App.render(); }
       },
       "copiar-erro": function () {
         if (navigator.clipboard) navigator.clipboard.writeText(erroFixo);

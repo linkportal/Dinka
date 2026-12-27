@@ -21,6 +21,7 @@ const worker =
   '// dinka02 Worker ' + CONFIG.versao + ' — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.\n' +
   embutir('neon.cjs', '__neon', '{ sqlNeon }') +
   embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
+  embutir('acesso.cjs', '__acessoMod', '{ criarAcesso }') +
   embutir('nucleo.cjs', '__nucleo', '{ criarApi }') +
   embutir('generica.cjs', '__generica', '{ criarApiGenerica }') +
   embutir('objetos.cjs', '__objetos', '{ objetos }') +
@@ -36,16 +37,19 @@ const worker =
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
-  'const __api = __generica.criarApiGenerica(Object.assign({}, __config, { objetos: __objetos.objetos }), { criarApi: __nucleo.criarApi, criarConfigurar: __configurar.criarConfigurar, lojaSql: __configurar.lojaSql, sqlNeon: __neon.sqlNeon });\n' +
+  'const __api = __generica.criarApiGenerica(Object.assign({}, __config, { objetos: __objetos.objetos }), { criarApi: __nucleo.criarApi, criarConfigurar: __configurar.criarConfigurar, lojaSql: __configurar.lojaSql, sqlNeon: __neon.sqlNeon, criarAcesso: __acessoMod.criarAcesso });\n' +
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });\n' +
+  'const __acesso = __acessoMod.criarAcesso({ loja: __configurar.lojaSql(__neon.sqlNeon), configurar: __cfg });\n' +
   'const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc, catalogo: __catalogo });\n' +
   'const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });\n' +
   'const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });\n' +
   'const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });\n' +
   'const __gestaoApi = __gestao.criarGestao({ sql: __neon.sqlNeon });\n' +
-  'const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon });\n' +
-  'export default { async fetch(req, env) {\n' +
+  'const __contaApi = __conta.criarConta({ sql: __neon.sqlNeon, acesso: __acesso });\n' +
+  'export default { async fetch(reqOriginal, env) {\n' +
+  '  const req = await __acesso.traduzirDesenvolvimento(reqOriginal, env, ["/api/configurar", "/api/modo", "/api/acesso-direto", "/api/dados", "/api/objeto", "/api/dinka02/redefinir-senha", "/api/dinka02/usuarios", "/api/dinka02/trocar-senha"]);\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
+  '  if (caminho === "/api/modo" || caminho === "/api/acesso-direto") { const rModo = await __acesso.tratar(req, env, { autenticadoReal: async (r2, env2) => { const u = await __contaApi.usuarioDaSessao(r2, env2).catch(() => null); return Boolean(u && u.perfil === "admin"); } }); if (rModo) return rModo; }\n' +
   '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +
   '  r = await __calApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __erpApi.tratar(req, env); if (r) return r;\n' +

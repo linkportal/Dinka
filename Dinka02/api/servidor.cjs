@@ -20,22 +20,38 @@ const { criarErp } = require('./erp.cjs');
 const { criarGestao } = require('./gestao.cjs');
 const { criarConta } = require('./conta.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
+const { criarAcesso } = require('./acesso.cjs');
 
 const pagina = fs.readFileSync(
   path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 const config = Object.assign({}, CONFIG, { paginas: { index: pagina, admin: pagina } });
 
 function montarManipulador() {
-  const api = criarApiGenerica(Object.assign({}, config, { objetos }));
   const configurar = criarConfigurar({ loja: lojaSql(sqlNeon), workerNome: config.servico });
+  const acesso = criarAcesso({ loja: lojaSql(sqlNeon), configurar });
+  const api = criarApiGenerica(Object.assign({}, config, { objetos }));
   const dinka02 = criarDinka02({ sqlNeon, orquestrador, sincronizar, catalogo });
   const inbox = criarInbox({ sql: sqlNeon });
   const calendario = criarCalendario({ sql: sqlNeon });
   const erp = criarErp({ sql: sqlNeon });
   const gestao = criarGestao({ sql: sqlNeon });
-  const conta = criarConta({ sql: sqlNeon });
-  return async function tratar(req, env) {
+  const conta = criarConta({ sql: sqlNeon, acesso });
+  return async function tratar(reqOriginal, env) {
+    // Passe de desenvolvimento vira Admin por dentro nos módulos
+    // token-only; rotas sensíveis nunca são traduzidas (acesso.cjs).
+    const req = await acesso.traduzirDesenvolvimento(reqOriginal, env,
+      ['/api/configurar', '/api/modo', '/api/acesso-direto', '/api/dados',
+       '/api/objeto', '/api/dinka02/redefinir-senha',
+       '/api/dinka02/usuarios', '/api/dinka02/trocar-senha']);
     const caminho = new URL(req.url).pathname;
+    if (caminho === '/api/modo' || caminho === '/api/acesso-direto') {
+      const rModo = await acesso.tratar(req, env, {
+        autenticadoReal: async (r2, env2) => {
+          const u = await conta.usuarioDaSessao(r2, env2).catch(() => null);
+          return Boolean(u && u.perfil === 'admin');
+        } });
+      if (rModo) return rModo;
+    }
     let r = await configurar.tratar(req, env);
     if (r) return r;
     r = await calendario.tratar(req, env);

@@ -9,6 +9,7 @@ const path = require('path');
 const { sqlNeon } = require('./neon.cjs');
 const { criarConfigurar, lojaSql } = require('./configurar.cjs');
 const { criarDinka01, CONFIG } = require('./dinka01.cjs');
+const { criarAcesso } = require('./acesso.cjs');
 
 const RAIZ = path.join(__dirname, '..');
 const seed = require(path.join(RAIZ, 'shared', 'seed.js'));
@@ -18,9 +19,10 @@ const TIPOS = { '.html': 'text/html; charset=utf-8',
   '.png': 'image/png', '.ico': 'image/x-icon' };
 
 function montarManipulador() {
-  const api = criarDinka01({ sqlNeon, seed });
   const configurar = criarConfigurar({
     loja: lojaSql(sqlNeon), workerNome: CONFIG.servico });
+  const acesso = criarAcesso({ loja: lojaSql(sqlNeon), configurar });
+  const api = criarDinka01({ sqlNeon, seed, acesso });
   return async function tratar(req, env) {
     const caminho = new URL(req.url).pathname;
     let r = await configurar.tratar(req, env);

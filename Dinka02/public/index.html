@@ -62,8 +62,10 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.6.0</span>
+  <span class="selo" id="selo-versao">v0.7.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
+  <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
+  <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
 </header>
 <main>
   <nav id="menu"></nav>
@@ -100,7 +102,10 @@ const Transporte = {
     const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {
       headers: Object.assign({ 'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest' },
-        Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},
+        Transporte.token() ? { 'X-Admin-Token': Transporte.token() }
+          : (sessionStorage.getItem('acesso_desenvolvimento')
+            ? { 'X-Acesso-Desenvolvimento':
+                sessionStorage.getItem('acesso_desenvolvimento') } : {}),
         (opcoes && opcoes.headers) || {}),
     }));
     const dados = await r.json().catch(() => ({}));
@@ -646,6 +651,15 @@ Object.assign(TELAS, {
       '<p><small>Para gravar dados (Admin escreve). Fica só nesta aba do navegador.</small></p>' +
       '<div class="linha"><input type="password" id="admin-token" placeholder="Cole o token Admin (letra A)">' +
       '<button class="acao" id="admin-token-salvar">Usar nesta sessão</button></div></div>' +
+      '<div class="chave" id="cartao-modo"><strong>Desenvolvimento / Produção</strong>' +
+      '<p id="modo-texto"><small>Conferindo o modo…</small></p>' +
+      '<p><label><input type="checkbox" id="interruptor-producao" style="width:auto"> ' +
+      '<strong>Desenvolvimento acabou / produção</strong> — ligue quando for vender: ' +
+      'o acesso direto some e a senha/token passa a ser exigida.</label></p>' +
+      '<p><small>O interruptor só muda com o token Admin (letra A) guardado acima ' +
+      'ou login de administrador com senha. Salvar chave, aplicar e gerenciar ' +
+      'usuários também continuam pedindo token/senha, mesmo em desenvolvimento.</small></p>' +
+      '<button class="acao" id="salvar-modo">Salvar interruptor</button></div>' +
       '<div id="chaves">Carregando chaves…</div>' +
       '<p><button class="secundario" id="aplicar">Aplicar nas plataformas (gravar secrets no Cloudflare)</button></p>';
     document.getElementById('admin-token-salvar').onclick = () => {
@@ -685,6 +699,28 @@ Object.assign(TELAS, {
         Mensagem.ok(r.mensagem || 'Chave salva.'); TELAS.admin();
       } catch (e) { Mensagem.erro(e.message); }
     });
+    try {
+      const modo = await Transporte.chamar('/api/modo');
+      document.getElementById('interruptor-producao').checked = !!modo.producao;
+      document.getElementById('modo-texto').innerHTML = modo.producao
+        ? 'Modo <strong>PRODUÇÃO</strong>: acesso direto desligado, senha/token exigidos.'
+        : 'Modo <strong>DESENVOLVIMENTO</strong>: botão de acesso direto sem senha liberado no topo.';
+    } catch (e) { /* API sem /api/modo */ }
+    document.getElementById('salvar-modo').onclick = async () => {
+      const producao = document.getElementById('interruptor-producao').checked;
+      if (!confirm(producao
+        ? 'Ligar PRODUÇÃO? O acesso direto some na hora e a senha/token passa a ser exigida.'
+        : 'Voltar para DESENVOLVIMENTO? O botão de acesso direto sem senha volta.')) {
+        TELAS.admin(); return;
+      }
+      try {
+        const r = await Transporte.chamar('/api/modo',
+          { method: 'POST', body: JSON.stringify({ producao }) });
+        if (producao) sessionStorage.removeItem('acesso_desenvolvimento');
+        Mensagem.ok(r.mensagem || 'Modo salvo.');
+        atualizarModo(); TELAS.admin();
+      } catch (e) { Mensagem.erro(e.message); TELAS.admin(); }
+    };
     document.getElementById('aplicar').onclick = async () => {
       try {
         const r = await Transporte.chamar('/api/configurar/aplicar', { method: 'POST', body: '{}' });
@@ -1431,10 +1467,114 @@ fetch('/api/versao').then((r) => r.json()).then((d) => {
   if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;
 }).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });
 document.getElementById('botao-notificacoes').onclick = () => abrir('configuracoes');
-aplicarMarca(); atualizarCabecalhoConta();
+async function atualizarModo() {
+  try {
+    const modo = await Transporte.chamar('/api/modo');
+    const ativo = !!sessionStorage.getItem('acesso_desenvolvimento');
+    document.getElementById('acesso-direto').hidden =
+      !modo.acessoDireto || ativo;
+    document.getElementById('selo-desenvolvimento').hidden =
+      !(modo.acessoDireto && ativo);
+    if (modo.producao) sessionStorage.removeItem('acesso_desenvolvimento');
+  } catch (e) { /* sem API */ }
+}
+document.getElementById('acesso-direto').onclick = async () => {
+  try {
+    const r = await Transporte.chamar('/api/acesso-direto',
+      { method: 'POST', body: '{}' });
+    sessionStorage.setItem('acesso_desenvolvimento', r.acesso);
+    Mensagem.ok(r.mensagem || 'Acesso direto liberado.');
+    atualizarModo(); atualizarCabecalhoConta();
+    abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
+  } catch (e) { Mensagem.erro(e.message); }
+};
+aplicarMarca(); atualizarCabecalhoConta(); atualizarModo();
 ObjetoConta.atalhos().then((a) => desenharAtalhos(a.atalhos))
   .catch(() => desenharAtalhos(['dashboard', 'produtos', 'orquestrador', 'inbox']));
 abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
+</script>
+<script>
+// Olhinho mostrar/ocultar senha — padrão Renato (27/12/2026):
+// todo campo de senha (login, token Admin, chave A–F, credencial)
+// ganha um botão de olho ao lado para conferir o que foi digitado/
+// colado. Mostra só o que a pessoa acabou de digitar na caixa —
+// valor já salvo nunca volta do servidor, então nunca aparece aqui.
+//
+// Uso: incluir este script na página (ou embutir o código) e pronto:
+// ele liga sozinho, inclusive em campos criados depois (telas que
+// desenham formulários por JavaScript), via MutationObserver.
+// Manual: window.Olhinho.ligar(raizOpcional).
+(function () {
+  'use strict';
+  var OLHO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>' +
+    '<circle cx="12" cy="12" r="3"/></svg>';
+  var OLHO_FECHADO = '<svg viewBox="0 0 24 24" width="18" height="18" ' +
+    'fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M17.94 17.94A10.6 10.6 0 0 1 12 19c-7 0-11-7-11-7a17.6 ' +
+    '17.6 0 0 1 4.06-4.94M9.9 4.24A9.5 9.5 0 0 1 12 5c7 0 11 7 11 7a17.7 ' +
+    '17.7 0 0 1-2.16 3.19M14.12 14.12A3 3 0 1 1 9.88 9.88"/>' +
+    '<line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+  function estilo() {
+    if (document.getElementById('olhinho-estilo')) return;
+    var s = document.createElement('style');
+    s.id = 'olhinho-estilo';
+    s.textContent =
+      '.campo-senha{position:relative;display:block;flex:1}' +
+      '.campo-senha>input{width:100%;box-sizing:border-box;padding-right:42px}' +
+      '.olhinho{position:absolute;right:4px;top:50%;transform:translateY(-50%);' +
+      'background:none;border:0;cursor:pointer;padding:6px;line-height:0;' +
+      'color:inherit;opacity:.75;border-radius:6px}' +
+      '.olhinho:hover{opacity:1}';
+    document.head.appendChild(s);
+  }
+
+  function ligarUm(campo) {
+    if (!campo || campo.dataset.olhinho) return;
+    campo.dataset.olhinho = '1';
+    estilo();
+    var caixa = document.createElement('span');
+    caixa.className = 'campo-senha';
+    campo.parentNode.insertBefore(caixa, campo);
+    caixa.appendChild(campo);
+    var botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'olhinho';
+    botao.innerHTML = OLHO;
+    botao.title = 'Mostrar senha';
+    botao.setAttribute('aria-label', 'Mostrar senha');
+    botao.onclick = function () {
+      var mostrar = campo.type === 'password';
+      campo.type = mostrar ? 'text' : 'password';
+      botao.innerHTML = mostrar ? OLHO_FECHADO : OLHO;
+      botao.title = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+      botao.setAttribute('aria-label', botao.title);
+      campo.focus();
+    };
+    caixa.appendChild(botao);
+  }
+
+  function ligar(raiz) {
+    (raiz || document).querySelectorAll('input[type="password"]')
+      .forEach(ligarUm);
+  }
+
+  function iniciar() {
+    ligar(document);
+    new MutationObserver(function () { ligar(document); })
+      .observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', iniciar);
+  else iniciar();
+
+  window.Olhinho = { ligar: ligar };
+})();
+
 </script>
 </body>
 </html>

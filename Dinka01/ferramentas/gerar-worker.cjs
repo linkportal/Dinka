@@ -21,7 +21,7 @@ const ESTATICOS = ['index.html', 'login.html', 'css/style.css',
   'js/views/purchases.js', 'js/views/channels.js',
   'js/views/marketplaces.js', 'js/views/imports.js', 'js/views/finance.js',
   'js/views/ai.js', 'js/views/settings.js', 'js/views/audit.js',
-  'js/views/configurar.js', 'js/app.js', 'js/login.js'];
+  'js/views/configurar.js', 'js/app.js', 'js/login.js', 'js/olhinho.js'];
 const arquivos = {};
 for (const rel of ESTATICOS)
   arquivos[rel] = fs.readFileSync(path.join(raiz, rel), 'utf8');
@@ -32,14 +32,16 @@ const worker =
   ' — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.\n' +
   embutir('neon.cjs', '__neon', '{ sqlNeon }') +
   embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
+  embutir('acesso.cjs', '__acessoMod', '{ criarAcesso }') +
   embutir('dinka01.cjs', '__dinka01', '{ criarDinka01, CONFIG }') +
   'const __seed = (() => { const module = { exports: {} }; ' +
   'const window = {}; ' + seedCodigo +
   '\nreturn module.exports && Object.keys(module.exports).length ' +
   '? module.exports : window.App.seed; })();\n' +
   'const __arquivos = ' + JSON.stringify(arquivos) + ';\n' +
-  'const __api = __dinka01.criarDinka01({ sqlNeon: __neon.sqlNeon, seed: __seed });\n' +
   'const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __dinka01.CONFIG.servico });\n' +
+  'const __acesso = __acessoMod.criarAcesso({ loja: __configurar.lojaSql(__neon.sqlNeon), configurar: __cfg });\n' +
+  'const __api = __dinka01.criarDinka01({ sqlNeon: __neon.sqlNeon, seed: __seed, acesso: __acesso });\n' +
   'const __tipos = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8" };\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
