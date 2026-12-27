@@ -52,3 +52,12 @@ alternativas 18/07 sem garantia R$ 170/R$ 76,50 e com garantia
 R$ 198/R$ 89,10 registradas como alternativas. OAMERICAN FIT
 afiliação já ativa (não pendente), sem oferta conferida.
 Macaquinho DivaSlim aguardando produtor desde 16/12. Versão 0.4.1.
+
+Revisão 5 (27/12/2026): Dinka01 inventariado no Servidor, copiado,
+migrado do SQLite para Neon próprio preservando ids e publicado como
+Worker `dinka01`
+(https://dinka01.linkportal.workers.dev), sem senha padrão na nuvem.
+Do Dinka01 foram absorvidos no Dinka02 Financeiro, Importações,
+Assistente IA, Auditoria e Backup JSON. Dinka02 publicado como
+Worker `dinka02` (sem "-api") v0.5.0 e rota `dinka02-api` desligada
+após verificação verde, sem apagar o script.

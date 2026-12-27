@@ -18,7 +18,7 @@ function embutir(arquivo, nome, retorno) {
 
 const pagina = fs.readFileSync(path.join(raiz, 'public', 'index.html'), 'utf8');
 const worker =
-  '// dinka02-api Worker ' + CONFIG.versao + ' — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.\n' +
+  '// dinka02 Worker ' + CONFIG.versao + ' — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.\n' +
   embutir('neon.cjs', '__neon', '{ sqlNeon }') +
   embutir('configurar.cjs', '__configurar', '{ criarConfigurar, lojaSql }') +
   embutir('nucleo.cjs', '__nucleo', '{ criarApi }') +
@@ -29,6 +29,7 @@ const worker =
   embutir('inbox.cjs', '__inbox', '{ criarInbox }') +
   embutir('calendario.cjs', '__calendario', '{ criarCalendario }') +
   embutir('erp.cjs', '__erp', '{ criarErp }') +
+  embutir('gestao.cjs', '__gestao', '{ criarGestao }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
@@ -38,11 +39,13 @@ const worker =
   'const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });\n' +
   'const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });\n' +
   'const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });\n' +
+  'const __gestaoApi = __gestao.criarGestao({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(req, env) {\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
   '  let r = await __cfg.tratar(req, env); if (r) return r;\n' +
   '  r = await __calApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __erpApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __gestaoApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +

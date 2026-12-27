@@ -23,12 +23,17 @@ copiar código nem marca de ninguém:
 
 ## Telas
 
-Dashboard · Lojas · Marketplaces · Produtos · CRM (funil) · ERP básico
-(pedidos, contas, estoque) · **Orquestrador de Publicações** (nova
-publicação, adaptação por canal, agenda, fila, estado por rede) ·
+Dashboard · Lojas · Marketplaces · Produtos · CRM (funil) · ERP
+(pedidos/compras/estoque reais) · **Financeiro** · **Importações** ·
+**Assistente IA** · **Auditoria** (absorvidos do Dinka01 na v0.5.0) ·
+**Orquestrador de Publicações** · Calendário e Métricas · Inbox ·
 Canais e Contenção (Casa Prática, marketplaces, 4 sites tipo Wix) ·
 Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca
 exibido). Erro fica fixo e copiável; sucesso some em 6 segundos.
+
+Site/API: https://dinka02.linkportal.workers.dev (Worker `dinka02`,
+sem "-api"; a rota antiga `dinka02-api` foi desligada na v0.5.0,
+script preservado).
 
 Cada objeto da tela chama a API pelos próprios métodos
 (`ObjetoLojas.listar()`, `ObjetoPublicacoes.preparar()`...), padrão VFP.

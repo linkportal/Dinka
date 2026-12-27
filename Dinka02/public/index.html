@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v0.3.0</span>
+  <span class="selo" id="selo-versao">v0.5.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
 </header>
 <main>
@@ -284,6 +284,35 @@ function ligarFormulario(id, aoEnviar) {
     const dados = Object.fromEntries(new FormData(ev.target).entries());
     try { await aoEnviar(dados); } catch (e) { Mensagem.erro(e.message); }
   };
+}
+
+
+// ===== Gestão absorvida do Dinka01: financeiro, importações, IA, auditoria.
+const ObjetoGestao = {
+  financeiro: () => Transporte.chamar('/api/dinka02/financeiro'),
+  salvarTransacao: (d) => Transporte.chamar('/api/dinka02/financeiro',
+    { method: 'POST', body: JSON.stringify(d) }),
+  excluirTransacao: (id) => Transporte.chamar('/api/dinka02/financeiro/' + id,
+    { method: 'DELETE' }),
+  importacoes: () => Transporte.chamar('/api/dinka02/importacoes'),
+  salvarImportacao: (d) => Transporte.chamar('/api/dinka02/importacoes',
+    { method: 'POST', body: JSON.stringify(d) }),
+  avancarImportacao: (id, estado) => Transporte.chamar(
+    '/api/dinka02/importacoes/' + id,
+    { method: 'PUT', body: JSON.stringify({ estado }) }),
+  assistente: (pergunta) => Transporte.chamar('/api/dinka02/assistente',
+    { method: 'POST', body: JSON.stringify({ pergunta }) }),
+  auditoria: () => Transporte.chamar('/api/dinka02/auditoria?limite=200'),
+  backup: () => Transporte.chamar('/api/dinka02/backup'),
+};
+function baixar(nome, texto, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texto], { type: tipo }));
+  a.download = nome; a.click(); URL.revokeObjectURL(a.href);
+}
+function precisaToken(titulo, e) {
+  tela().innerHTML = cabecalho(titulo, 'Gestão absorvida do Dinka01.') +
+    '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
 }
 
 const TELAS = {
@@ -926,8 +955,166 @@ Object.assign(TELAS, {
 });
 
 
+TELAS.financeiro = async function () {
+  let dados;
+  try { dados = await ObjetoGestao.financeiro(); }
+  catch (e) { precisaToken('Financeiro', e); return; }
+  const r = dados.resumo || {};
+  tela().innerHTML = cabecalho('Financeiro',
+    'Fluxo de caixa unificado (absorvido do Dinka01): receitas, despesas, saldo, pendentes e despesas por categoria.') +
+    '<div class="cartoes">' +
+    [['Receitas', moeda(r.receitas)], ['Despesas', moeda(r.despesas)],
+     ['Saldo', moeda(r.saldo)], ['A receber (pendente)', moeda(r.pendente_receber)],
+     ['A pagar (pendente)', moeda(r.pendente_pagar)]]
+      .map(([rot, num]) => '<div class="cartao"><div class="num">' + num + '</div><div class="rot">' + rot + '</div></div>').join('') + '</div>' +
+    '<h3>Despesas por categoria</h3>' + tabela([
+      ['Categoria', (x) => esc(x.categoria)], ['Valor', (x) => moeda(x.valor)]],
+      r.despesas_por_categoria || []) +
+    '<h3>Movimentações</h3><p><button class="secundario" id="exportar-financeiro">Exportar CSV</button></p>' +
+    tabela([['Descrição', (x) => '<strong>' + esc(x.descricao) + '</strong><br><small>' + esc(x.conta) + '</small>'],
+      ['Tipo', (x) => seloEstado(x.tipo === 'receita' ? 'ativa' : 'bloqueado') + ' ' + esc(x.tipo)],
+      ['Categoria', (x) => esc(x.categoria)],
+      ['Data', (x) => esc(String(x.data || '').slice(0, 10))],
+      ['Situação', (x) => seloEstado(x.situacao === 'pago' ? 'entregue' : 'aberta') + ' ' + esc(x.situacao)],
+      ['Valor', (x) => (x.tipo === 'receita' ? '+ ' : '− ') + moeda(x.valor)],
+      ['', (x) => '<button class="secundario" data-excluir-transacao="' + x.id + '">Excluir</button>']],
+      dados.transacoes || []) +
+    '<h3>Nova movimentação</h3><form class="grade" id="f-transacao">' +
+    '<label>Descrição<input name="descricao" required></label>' +
+    '<label>Tipo<select name="tipo"><option>receita</option><option>despesa</option></select></label>' +
+    '<label>Categoria<select name="categoria">' +
+      (dados.categorias || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +
+    '<label>Valor R$<input name="valor" type="number" step="0.01" min="0" required></label>' +
+    '<label>Data<input name="data" type="date"></label>' +
+    '<label>Conta<select name="conta">' +
+      (dados.contas || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></label>' +
+    '<label>Situação<select name="situacao"><option>pago</option><option>pendente</option></select></label>' +
+    '<div><button class="acao">Salvar movimentação</button></div></form>';
+  ligarFormulario('f-transacao', async (d) => {
+    await ObjetoGestao.salvarTransacao(d);
+    Mensagem.ok('Movimentação registrada.'); TELAS.financeiro();
+  });
+  document.querySelectorAll('[data-excluir-transacao]').forEach((b) => {
+    b.onclick = async () => {
+      try { await ObjetoGestao.excluirTransacao(b.dataset.excluirTransacao);
+        Mensagem.ok('Movimentação excluída.'); TELAS.financeiro();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  });
+  document.getElementById('exportar-financeiro').onclick = () => {
+    const linhas = [['Descrição','Tipo','Categoria','Data','Conta','Situação','Valor']]
+      .concat((dados.transacoes || []).map((x) =>
+        [x.descricao, x.tipo, x.categoria, String(x.data || '').slice(0, 10),
+         x.conta, x.situacao, x.valor]));
+    baixar('dinka02-financeiro.csv',
+      linhas.map((l) => l.map((v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\n'),
+      'text/csv;charset=utf-8');
+    Mensagem.ok('CSV exportado.');
+  };
+};
+TELAS.importacoes = async function () {
+  let dados;
+  try { dados = await ObjetoGestao.importacoes(); }
+  catch (e) { precisaToken('Importações', e); return; }
+  const r = dados.resumo || {};
+  const rotulo = { em_transito: 'Em trânsito', alfandega: 'Na alfândega',
+    liberado: 'Liberado', entregue: 'Entregue' };
+  tela().innerHTML = cabecalho('Importações',
+    'Cargas, alfândega e custo total (absorvido do Dinka01). Avance a etapa na própria linha.') +
+    '<div class="cartoes">' +
+    [['Cargas ativas', r.ativas || 0], ['Na alfândega', r.na_alfandega || 0],
+     ['Valor em trânsito', moeda(r.valor_em_transito)],
+     ['Impostos estimados', moeda(r.impostos_estimados)]]
+      .map(([rot, num]) => '<div class="cartao"><div class="num">' + num + '</div><div class="rot">' + rot + '</div></div>').join('') + '</div>' +
+    tabela([['ID', (x) => '<strong>' + esc(x.identificador) + '</strong>'],
+      ['Fornecedor', (x) => esc(x.fornecedor)], ['Origem', (x) => esc(x.origem)],
+      ['Porto', (x) => esc(x.porto)],
+      ['Previsão', (x) => esc(String(x.previsao || '').slice(0, 10) || '—')],
+      ['Estado', (x) => seloEstado(x.estado === 'entregue' ? 'entregue' : x.estado === 'alfandega' ? 'bloqueado' : 'aberta') + ' ' + esc(rotulo[x.estado] || x.estado)],
+      ['Custo total', (x) => moeda(x.custo_total)],
+      ['Avançar', (x) => '<select data-avancar-importacao="' + x.id + '">' +
+        (dados.estados || []).map((s) => '<option value="' + s + '"' +
+          (s === x.estado ? ' selected' : '') + '>' + esc(rotulo[s] || s) + '</option>').join('') + '</select>']],
+      dados.importacoes || []) +
+    '<h3>Nova importação</h3><form class="grade" id="f-importacao">' +
+    '<label>Identificador<input name="identificador" placeholder="IMP-2050" required></label>' +
+    '<label>Fornecedor<input name="fornecedor" required></label>' +
+    '<label>Origem<input name="origem" placeholder="Shenzhen, CN"></label>' +
+    '<label>Porto de entrada<input name="porto" placeholder="Santos, SP"></label>' +
+    '<label>Valor da carga R$<input name="valor_carga" type="number" step="0.01" min="0"></label>' +
+    '<label>Impostos e taxas R$<input name="impostos" type="number" step="0.01" min="0"></label>' +
+    '<label>Itens<input name="itens" type="number" min="0"></label>' +
+    '<label>Previsão de chegada<input name="previsao" type="date"></label>' +
+    '<label>Estado<select name="estado">' +
+      (dados.estados || []).map((s) => '<option value="' + s + '">' + esc(rotulo[s] || s) + '</option>').join('') + '</select></label>' +
+    '<div><button class="acao">Salvar importação</button></div></form>';
+  ligarFormulario('f-importacao', async (d) => {
+    await ObjetoGestao.salvarImportacao(d);
+    Mensagem.ok('Importação cadastrada.'); TELAS.importacoes();
+  });
+  document.querySelectorAll('[data-avancar-importacao]').forEach((s) => {
+    s.onchange = async () => {
+      try { await ObjetoGestao.avancarImportacao(s.dataset.avancarImportacao, s.value);
+        Mensagem.ok('Etapa atualizada.'); TELAS.importacoes();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  });
+};
+TELAS.assistente = async function () {
+  tela().innerHTML = cabecalho('Assistente IA',
+    'Consultas rápidas sobre os dados reais da operação (absorvido do Dinka01). Nenhum número é inventado.') +
+    '<p>' + ['Quais produtos estão com estoque baixo?', 'Resuma meus pedidos',
+      'Como está o financeiro?', 'Quais importações estão ativas?',
+      'Como estão as publicações?']
+      .map((s) => '<button class="secundario" data-pergunta="' + esc(s) + '">' + esc(s) + '</button>').join(' ') + '</p>' +
+    '<form class="grade" id="f-assistente"><label class="largo">Pergunta' +
+    '<input name="pergunta" placeholder="Pergunte sobre a sua operação..." required></label>' +
+    '<div><button class="acao">Perguntar</button></div></form><div id="resposta-ia"></div>';
+  const perguntar = async (pergunta) => {
+    try {
+      const r = await ObjetoGestao.assistente(pergunta);
+      document.getElementById('resposta-ia').innerHTML =
+        '<div class="pacote"><pre>' + esc(r.resposta) + '</pre><small>' +
+        esc(r.aviso || '') + '</small></div>';
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  ligarFormulario('f-assistente', async (d) => perguntar(d.pergunta));
+  document.querySelectorAll('[data-pergunta]').forEach((b) => {
+    b.onclick = () => perguntar(b.dataset.pergunta);
+  });
+};
+TELAS.auditoria = async function () {
+  let dados;
+  try { dados = await ObjetoGestao.auditoria(); }
+  catch (e) { precisaToken('Auditoria', e); return; }
+  tela().innerHTML = cabecalho('Auditoria',
+    'Registro das ações de gestão (financeiro, importações, backup), absorvido do Dinka01.') +
+    '<p><button class="acao" id="baixar-backup">Baixar backup JSON (sem chaves)</button> ' +
+    '<button class="secundario" id="exportar-auditoria">Exportar CSV</button></p>' +
+    tabela([['Quando', (x) => esc(String(x.criado_em || '').slice(0, 19).replace('T', ' '))],
+      ['Ação', (x) => '<strong>' + esc(x.acao) + '</strong>'],
+      ['Detalhe', (x) => esc(x.detalhe)], ['Quem', (x) => esc(x.ator)]],
+      dados.entradas || []);
+  document.getElementById('baixar-backup').onclick = async () => {
+    try {
+      const r = await ObjetoGestao.backup();
+      baixar('dinka02-backup.json', JSON.stringify(r, null, 2), 'application/json');
+      Mensagem.ok('Backup gerado: ' + JSON.stringify(r.contagens));
+    } catch (e) { Mensagem.erro(e.message); }
+  };
+  document.getElementById('exportar-auditoria').onclick = () => {
+    const linhas = [['Quando','Ação','Detalhe','Quem']].concat(
+      (dados.entradas || []).map((x) => [x.criado_em, x.acao, x.detalhe, x.ator]));
+    baixar('dinka02-auditoria.csv',
+      linhas.map((l) => l.map((v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\n'),
+      'text/csv;charset=utf-8');
+    Mensagem.ok('CSV exportado.');
+  };
+};
+
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
+  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');
 menu.innerHTML = MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');

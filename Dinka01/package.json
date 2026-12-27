@@ -1,0 +1,1 @@
+{"description":"Dinka01 (antes Nexo) — Orquestração Comercial: site + API, Neon na nuvem, legado SQLite local","name":"dinka01","private":true,"scripts":{"start":"node api/servidor.cjs","start:legado":"node server/server.js","test":"node test/teste.cjs","worker":"node ferramentas/gerar-worker.cjs"},"version":"1.1.0"}

@@ -8,11 +8,12 @@
 'use strict';
 
 const CONFIG = {
-  servico: 'dinka02-api',
-  versao: '0.4.1',
+  servico: 'dinka02',
+  versao: '0.5.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
-    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas'],
+    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',
+    'financeiro_transacoes', 'importacoes', 'auditoria'],
   publicas: ['lojas', 'canais', 'produtos', 'categorias'],
 };
 

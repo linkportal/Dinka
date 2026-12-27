@@ -49,3 +49,11 @@ sociais Casa Prática, marketplaces vinculados e 4 sites tipo Wix.
 2. Cadastrar endereços reais dos sites Wix 2, 3 e 4.
 3. Vincular marketplaces (Mercado Livre; Shopee só com estoque
    próprio pequeno e CNPJ) quando for vender por lá.
+
+## Estado (27/12/2026, v0.5.0)
+- Site/API: https://dinka02.linkportal.workers.dev (Worker `dinka02`;
+  rota `dinka02-api` desligada, script preservado).
+- Gestão absorvida do Dinka01: Financeiro, Importações, Assistente
+  IA, Auditoria e Backup JSON, com telas e rotas só Admin.
+- Dinka01 também na nuvem: https://dinka01.linkportal.workers.dev
+  (Neon próprio, ids do SQLite preservados, local intacto na 3123).

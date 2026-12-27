@@ -29,7 +29,7 @@ const PROJETO = {
     'sem postar sem aprovação, contenção integrada. Sem mexer no Dinka01 (antes Nexo).',
   status: 'ativo',
   banco_de_dados: 'dinka02 (projeto Neon curly-violet-02663822, banco dinka02)',
-  deploy: 'https://dinka02-api.linkportal.workers.dev',
+  deploy: 'https://dinka02.linkportal.workers.dev',
   espacos: 'linkportal/Dinka (pasta Dinka02/) + ~/workspace/projetos/Dinka02',
   segredos: 'A sim · B sim · C sim · D sim · E sim · F sim',
   backups: '/home/hatch/workspace/projetos/dinka02/backups',
@@ -37,14 +37,14 @@ const PROJETO = {
 };
 // prompt_original/prompt_revisao existem na tabela, mas a API de criação
 // do VFP05 (1.10.4) recusa os campos no POST; tentamos gravar depois.
-const PROMPT = { prompt_original: promptOriginal, prompt_revisao: 1 };
+const PROMPT = { prompt_original: promptOriginal, prompt_revisao: 5 };
 
 function objetos(idProjeto) {
   return [
     ['deploy', [{ id_projeto: idProjeto, plataforma: 'cloudflare-worker',
-      comando_publicar: 'node ferramentas/gerar-worker.cjs + publicar worker.js como dinka02-api (ver PUBLICACAO.md)',
-      status: 'vazio',
-      observacao: 'Worker pronto e testado local (v0.1.0); publicar depois do banco Neon dinka02 e da configurar A–F.' }]],
+      comando_publicar: 'node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs (Worker dinka02, ver PUBLICACAO.md)',
+      status: 'ativo',
+      observacao: 'Worker dinka02 v0.5.0 ao vivo (site+API, binding API_MOTOS03); rota dinka02-api desligada, script preservado.' }]],
     ['conexao', [{ id_projeto: idProjeto, provedor: 'neon-postgres',
       projeto_neon: 'dinka02 (curly-violet-02663822)', banco_dados: 'dinka02', timeout_ms: 10000,
       observacao: 'Um projeto Neon só do Dinka02; schema+seed em db/. Connection string é a letra B, não mora aqui.' }]],

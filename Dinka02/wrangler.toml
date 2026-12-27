@@ -1,6 +1,6 @@
 # Dinka02 no Cloudflare — publicar só depois do banco Neon criado
 # e da configurar A–F preenchida (ver PUBLICACAO.md).
-name = "dinka02-api"
+name = "dinka02"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 # Secrets (nunca neste arquivo): DATABASE_URL, ADMIN_TOKEN

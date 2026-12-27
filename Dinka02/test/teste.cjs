@@ -61,7 +61,7 @@ function ok(nome, fn) {
     assert(problemas.length >= 3, problemas.join(' | '));
   });
   await ok('config: tabelas e públicas no padrão (escrita só Admin)', () => {
-    assert.strictEqual(CONFIG.servico, 'dinka02-api');
+    assert.strictEqual(CONFIG.servico, 'dinka02');
     for (const t of ['lojas','canais','produtos','publicacoes','publicacao_canais','clientes','pedidos','contas'])
       assert(CONFIG.tabelas.includes(t), t);
     assert(!CONFIG.publicas.includes('clientes'));

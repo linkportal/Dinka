@@ -81,3 +81,29 @@
   anunciar); Macaquinho DivaSlim aguardando produtor desde
   16/12, inativo. Catálogo: 101 produtos (4 Logzz).
 - Testes 66/66. Worker publicado preservando secrets + binding.
+
+## v0.5.0 (27/12/2026) — Gestão absorvida do Dinka01 + Worker sem "-api"
+- Worker novo `dinka02` em https://dinka02.linkportal.workers.dev
+  (site+API, health neon conectado, binding API_MOTOS03 preservado,
+  secrets A/B da configurar). Rota antiga `dinka02-api` desligada
+  depois da verificação verde (nenhum Worker dependia dela por
+  binding; script e secrets preservados, reversível).
+- Absorvido do Dinka01 o que faltava: **Financeiro** (transações
+  receita/despesa, saldo, pendentes, despesas por categoria, saldo
+  por conta, CSV), **Importações** (identificador, fornecedor,
+  origem/porto, valor+impostos=custo total, etapas
+  trânsito/alfândega/liberado/entregue), **Assistente IA**
+  (respostas calculadas sobre números reais), **Auditoria**
+  (registro das ações de gestão, CSV) e **Backup JSON** sem
+  configurar/credenciais. Tabelas `financeiro_transacoes`,
+  `importacoes`, `auditoria` (db/gestao.sql, DDL idempotente na API).
+- Não absorvido (fica no Dinka01): usuários/perfis/sessões próprios,
+  marca personalizável, atalhos/notificações, CRUD manual completo
+  de vendas/compras/produtos/categorias/contatos (o Dinka02 já tem
+  catálogo sincronizado, ERP real e Inbox/CRM), revisão/409 do
+  estado inteiro e fallback localStorage.
+- Testes 86/86 (14+10+12+20 gestão+8+16+6). Ao vivo: financeiro,
+  importação, assistente, backup e auditoria criados/lidos/apagados
+  (teste), sem token 401.
+- Republicar: `node ferramentas/gerar-worker.cjs &&
+  node ferramentas/publicar.cjs` (lê A/B/D/E da configurar por dentro).

@@ -1,0 +1,5 @@
+# Dinka01 no Cloudflare — site + API no mesmo Worker (sem "-api").
+name = "dinka01"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+# Secrets (nunca neste arquivo): DATABASE_URL, ADMIN_TOKEN
