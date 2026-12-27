@@ -13,8 +13,10 @@
 // - Logzz02:    logzz02-api não expõe catálogo público (404 em
 //               /api/produtos, /api/catalogo, /api/dados/produtos...).
 //               Entram só os produtos verificados de sincronizar.cjs
-//               (Aspirador com preço/comissão conferidos; Progressiva
-//               sem preço até conferir link novo). Nada inventado.
+//               (Aspirador e Progressiva com preço/comissão
+//               conferidos em 27/12; OAMERICAN FIT afiliação ativa
+//               sem oferta conferida; Macaquinho DivaSlim aguardando
+//               produtor desde 16/12). Nada inventado.
 // - InvistaTop01: invistatop01-api /api/properties público, hoje []
 //               (0 imóveis é fato; ?status=inactive também []). As
 //               categorias virão do campo type quando houver imóvel.

@@ -31,7 +31,7 @@ insert into canais (nome, tipo, grupo, papel, estado, observacao) values
 -- Marketplaces vinculados / a vincular
 insert into canais (nome, tipo, grupo, papel, estado, observacao) values
   ('Logzz', 'marketplace', 'marketplaces', 'principal', 'vinculado',
-   'Afiliado ativo: Aspirador e Progressiva Vegetal. Cookie último clique 0 dia: reenviar link no mesmo dia.'),
+   'Afiliado ativo: Aspirador, Progressiva Vegetal e OAMERICAN FIT. Macaquinho DivaSlim aguardando produtor desde 16/12. Cookie último clique 0 dia: reenviar link no mesmo dia.'),
   ('Mercado Livre', 'marketplace', 'marketplaces', 'principal', 'a_vincular',
    'Vincular conta quando for vender por lá; publicação só preparada até vincular.'),
   ('Shopee', 'marketplace', 'marketplaces', 'reserva', 'a_vincular',
@@ -55,7 +55,9 @@ insert into produtos (nome, categoria, preco, comissao, link_checkout, condicao,
   ('Aspirador de Pó Portátil', 'casa', 139.99, 56.00,
    'https://entrega.logzz.com.br/pay/memgnygdg/oxnro-1-unidade',
    'frete grátis, paga na entrega', 'logzz', true),
-  ('Progressiva Vegetal Creme', 'beleza', null, null, '', '', 'logzz', true),
+  ('Progressiva Vegetal Creme', 'beleza', 150, 67.50,
+   'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',
+   '1 unidade, frete grátis, paga na entrega', 'logzz', true),
   ('Volt R1 (Motos03)', 'moto elétrica', null, null,
    'https://e-motos.net.br', '', 'motos03', true);
 

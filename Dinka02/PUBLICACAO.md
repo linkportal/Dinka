@@ -70,3 +70,14 @@
   contato), filtro por etiqueta, 6 modelos WhatsApp padrão semeados.
 - Testes 66/66 (14+10+16+8+12+6). Worker publicado preservando
   secrets + binding API_MOTOS03; rotas novas 401 sem token Admin.
+
+## v0.4.1 (27/12/2026)
+- Conferência Logzz: Progressiva oferta principal R$ 150
+  (1 unidade, frete grátis, paga na entrega), comissão
+  R$ 67,50 (45%), checkout novo conferido ao vivo; alternativas
+  18/07 R$ 170/R$ 76,50 sem garantia e R$ 198/R$ 89,10 com
+  garantia em dados.ofertas_alternativas.
+- OAMERICAN FIT afiliação ativa (sem oferta conferida, não
+  anunciar); Macaquinho DivaSlim aguardando produtor desde
+  16/12, inativo. Catálogo: 101 produtos (4 Logzz).
+- Testes 66/66. Worker publicado preservando secrets + binding.

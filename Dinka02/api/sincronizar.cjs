@@ -39,10 +39,15 @@ function mapearProdutoMotos(item, categoriasPorId) {
 }
 
 // Conferido 27/12/2026: checkout Aspirador HTTP 200 com R$ 139,99;
-// comissão R$ 56,00 conferida na conta em 22/12. Checkout antigo da
-// Progressiva respondeu 404 em 27/12/2026 — preço/comissão ficam
-// vazios até um link novo ser conferido (contenção: não anunciar
-// preço de checkout morto).
+// comissão R$ 56,00 conferida na conta em 22/12. Progressiva:
+// oferta principal conferida ao vivo em 27/12/2026 — 1 unidade
+// R$ 150, frete grátis, paga na entrega, comissão R$ 67,50 (45%).
+// Alternativas de 18/07 registradas em dados.ofertas_alternativas
+// (sem garantia R$ 170/comissão R$ 76,50; com garantia
+// R$ 198/R$ 89,10); a principal é a de R$ 150. OAMERICAN FIT:
+// afiliação já ativa (não pendente), sem oferta conferida — não
+// anunciar preço/link até conferir. Macaquinho DivaSlim:
+// aguardando produtor desde 16/12/2026, inativo.
 const PRODUTOS_LOGZZ_VERIFICADOS = [
   {
     nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99,
@@ -55,11 +60,34 @@ const PRODUTOS_LOGZZ_VERIFICADOS = [
       atribuicao: 'último clique, cookie 0 dia' },
   },
   {
-    nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: null,
-    preco_original: null, comissao: null, link_checkout: '',
-    condicao: '', fonte: 'logzz', origem_id: '2494', ativo: true,
+    nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: 150,
+    preco_original: null, comissao: 67.50,
+    link_checkout: 'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',
+    condicao: '1 unidade, frete grátis, paga na entrega', fonte: 'logzz',
+    origem_id: '2494', ativo: true,
     dados: { origem: 'logzz afiliação ativa', codigo: 'PROK9X6E',
-      checkout_estado: 'link antigo respondeu 404 em 2026-12-27; gerar/conferir link novo antes de anunciar' },
+      checkout_conferido_em: '2026-12-27', comissao_percentual: 45,
+      oferta_principal: { preco: 150, comissao: 67.50, comissao_percentual: 45,
+        condicao: '1 unidade, frete grátis, paga na entrega' },
+      ofertas_alternativas: [
+        { data: '18/07', garantia: false, preco: 170, comissao: 76.50 },
+        { data: '18/07', garantia: true, preco: 198, comissao: 89.10 },
+      ] },
+  },
+  {
+    nome: 'OAMERICAN FIT - 60 cápsulas', categoria: 'saúde', preco: null,
+    preco_original: null, comissao: null, link_checkout: '',
+    condicao: '', fonte: 'logzz', origem_id: '2548', ativo: true,
+    dados: { origem: 'logzz afiliação ativa', codigo: 'PRO8O1V1',
+      afiliação: 'ativa (conferido 2026-12-27; não pendente)',
+      checkout_estado: 'sem oferta/preço/link conferidos; não anunciar até conferir na conta' },
+  },
+  {
+    nome: 'Macaquinho Modelador DivaSlim', categoria: 'moda', preco: null,
+    preco_original: null, comissao: null, link_checkout: '',
+    condicao: '', fonte: 'logzz', origem_id: 'divaslim', ativo: false,
+    dados: { origem: 'logzz afiliação solicitada',
+      afiliação: 'aguardando produtor desde 2026-12-16' },
   },
 ];
 

@@ -43,3 +43,12 @@ canal + métricas manuais de publicação, Inbox com deduplicação,
 enriquecimento do CRM, filtro por etiqueta e modelos WhatsApp.
 Progressiva segue sem preço até link novo gerado na conta Logzz
 logada e checkout conferido. Versão 0.4.0.
+
+Conferência Logzz 27/12/2026: Progressiva Vegetal Creme oferta
+principal 1 unidade R$ 150, frete grátis, paga na entrega,
+comissão R$ 67,50 (45%), checkout conferido ao vivo
+(entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907);
+alternativas 18/07 sem garantia R$ 170/R$ 76,50 e com garantia
+R$ 198/R$ 89,10 registradas como alternativas. OAMERICAN FIT
+afiliação já ativa (não pendente), sem oferta conferida.
+Macaquinho DivaSlim aguardando produtor desde 16/12. Versão 0.4.1.

@@ -124,12 +124,15 @@ const ROTAS_OK = {
     assert.deepStrictEqual(c.dados.subcategorias, ['Moda fitness']);
   });
 
-  await ok('logzz: só verificados; Progressiva segue sem preço/link', () => {
-    const [a, pr] = sinc.PRODUTOS_LOGZZ_VERIFICADOS.map(cat.mapearProdutoLogzz);
+  await ok('logzz: só verificados; Progressiva R$150/comissão 67,50', () => {
+    const [a, pr, oa, mac] = sinc.PRODUTOS_LOGZZ_VERIFICADOS.map(cat.mapearProdutoLogzz);
     assert.strictEqual(a.preco, 139.99);
     assert.strictEqual(a.comissao, 56);
-    assert.strictEqual(pr.preco, null);
-    assert.strictEqual(pr.link_checkout, '');
+    assert.strictEqual(pr.preco, 150);
+    assert.strictEqual(pr.comissao, 67.50);
+    assert.ok(pr.link_checkout.includes('entrega.logzz.com.br/pay/memknl6wl/'));
+    assert.strictEqual(pr.dados.ofertas_alternativas.length, 2);
+    assert.strictEqual(oa.preco, null); assert.strictEqual(mac.ativo, false);
     assert.strictEqual(cat.mapearCategoriaLogzz(a).nome, 'casa');
   });
 
@@ -154,15 +157,15 @@ const ROTAS_OK = {
     assert.strictEqual(r.fontes.motos03.por_categoria['Fat-Bikes'], 1);
     assert.strictEqual(r.fontes.kaiross01.produtos, 2);
     assert.strictEqual(r.fontes.kaiross01.categorias, 2);
-    assert.strictEqual(r.fontes.logzz.produtos, 2);
-    assert.strictEqual(r.fontes.logzz.categorias, 2); // casa, beleza
+    assert.strictEqual(r.fontes.logzz.produtos, 4);
+    assert.strictEqual(r.fontes.logzz.categorias, 4); // casa, beleza, saúde, moda
     assert.strictEqual(r.fontes.invistatop01.produtos, 1);
-    assert.strictEqual(r.totais.produtos, 8);
-    assert.strictEqual(r.totais.categorias, 8);
+    assert.strictEqual(r.totais.produtos, 10);
+    assert.strictEqual(r.totais.categorias, 10);
     // DDL + upserts com on conflict (rodar de novo não duplica).
     assert(chamadasSql[0].texto.includes('create table if not exists categorias'));
     const ups = chamadasSql.filter((c) => c.texto.includes('insert into'));
-    assert.strictEqual(ups.length, 16);
+    assert.strictEqual(ups.length, 20);
     assert(ups.every((c) => c.texto.includes('on conflict (fonte, origem_id)')));
     // loja_id resolvido pelo nome da loja.
     const prodMotos = ups.find((c) => c.texto.includes('insert into produtos') &&
@@ -189,7 +192,7 @@ const ROTAS_OK = {
     assert.strictEqual(r.erros.length, 1);
     assert.strictEqual(r.erros[0].fonte, 'kaiross01');
     assert.strictEqual(r.fontes.motos03.produtos, 3);
-    assert.strictEqual(r.fontes.logzz.produtos, 2);
+    assert.strictEqual(r.fontes.logzz.produtos, 4);
     assert.strictEqual(r.fontes.invistatop01.produtos, 0);
     assert.strictEqual(r.fontes.invistatop01.categorias, 0);
   });

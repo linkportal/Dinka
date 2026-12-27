@@ -112,10 +112,16 @@ await ok('sync: mapeia produto Motos com desconto só quando menor', () => {
   assert.strictEqual(p.preco, 29990); assert.strictEqual(p.preco_original, 32994);
   assert.strictEqual(p.categoria, 'Urbana'); assert.strictEqual(p.origem_id, '100000');
 });
-await ok('sync: Logzz verificado, Progressiva sem preço de checkout morto', () => {
-  const [a, pr] = sinc.PRODUTOS_LOGZZ_VERIFICADOS;
+await ok('sync: Logzz verificado 27/12, Progressiva R$150 principal', () => {
+  const [a, pr, oa, mac] = sinc.PRODUTOS_LOGZZ_VERIFICADOS;
   assert.strictEqual(a.preco, 139.99); assert.strictEqual(a.comissao, 56);
-  assert.strictEqual(pr.preco, null); assert.strictEqual(pr.link_checkout, '');
+  assert.strictEqual(pr.preco, 150); assert.strictEqual(pr.comissao, 67.50);
+  assert.ok(pr.link_checkout.includes('nova-oferta--01-prog-sem-entrega-garantida-1907'));
+  assert.deepStrictEqual(pr.dados.ofertas_alternativas.map((o) => [o.preco, o.comissao]),
+    [[170, 76.50], [198, 89.10]]);
+  assert.strictEqual(oa.ativo, true); assert.strictEqual(oa.preco, null);
+  assert.strictEqual(mac.ativo, false);
+  assert.ok(mac.dados.afiliação.includes('aguardando produtor'));
 });
 await ok('contenção: canal bloqueado não recebe link', () => {
   const pac = orq.adaptar({ titulo: 'X', texto: 'oi', link_checkout: 'https://exemplo.com' },

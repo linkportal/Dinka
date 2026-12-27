@@ -1,4 +1,4 @@
-// dinka02-api Worker 0.3.0 — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.
+// dinka02-api Worker 0.4.1 — gerado por ferramentas/gerar-worker.cjs. Não edite aqui.
 const __neon = (() => {
 // Cliente Neon Postgres via endpoint SQL HTTP — sem dependências.
 // Mesmo código no Node local e no Cloudflare Worker.
@@ -726,10 +726,15 @@ function mapearProdutoMotos(item, categoriasPorId) {
 }
 
 // Conferido 27/12/2026: checkout Aspirador HTTP 200 com R$ 139,99;
-// comissão R$ 56,00 conferida na conta em 22/12. Checkout antigo da
-// Progressiva respondeu 404 em 27/12/2026 — preço/comissão ficam
-// vazios até um link novo ser conferido (contenção: não anunciar
-// preço de checkout morto).
+// comissão R$ 56,00 conferida na conta em 22/12. Progressiva:
+// oferta principal conferida ao vivo em 27/12/2026 — 1 unidade
+// R$ 150, frete grátis, paga na entrega, comissão R$ 67,50 (45%).
+// Alternativas de 18/07 registradas em dados.ofertas_alternativas
+// (sem garantia R$ 170/comissão R$ 76,50; com garantia
+// R$ 198/R$ 89,10); a principal é a de R$ 150. OAMERICAN FIT:
+// afiliação já ativa (não pendente), sem oferta conferida — não
+// anunciar preço/link até conferir. Macaquinho DivaSlim:
+// aguardando produtor desde 16/12/2026, inativo.
 const PRODUTOS_LOGZZ_VERIFICADOS = [
   {
     nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99,
@@ -742,11 +747,34 @@ const PRODUTOS_LOGZZ_VERIFICADOS = [
       atribuicao: 'último clique, cookie 0 dia' },
   },
   {
-    nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: null,
-    preco_original: null, comissao: null, link_checkout: '',
-    condicao: '', fonte: 'logzz', origem_id: '2494', ativo: true,
+    nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: 150,
+    preco_original: null, comissao: 67.50,
+    link_checkout: 'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',
+    condicao: '1 unidade, frete grátis, paga na entrega', fonte: 'logzz',
+    origem_id: '2494', ativo: true,
     dados: { origem: 'logzz afiliação ativa', codigo: 'PROK9X6E',
-      checkout_estado: 'link antigo respondeu 404 em 2026-12-27; gerar/conferir link novo antes de anunciar' },
+      checkout_conferido_em: '2026-12-27', comissao_percentual: 45,
+      oferta_principal: { preco: 150, comissao: 67.50, comissao_percentual: 45,
+        condicao: '1 unidade, frete grátis, paga na entrega' },
+      ofertas_alternativas: [
+        { data: '18/07', garantia: false, preco: 170, comissao: 76.50 },
+        { data: '18/07', garantia: true, preco: 198, comissao: 89.10 },
+      ] },
+  },
+  {
+    nome: 'OAMERICAN FIT - 60 cápsulas', categoria: 'saúde', preco: null,
+    preco_original: null, comissao: null, link_checkout: '',
+    condicao: '', fonte: 'logzz', origem_id: '2548', ativo: true,
+    dados: { origem: 'logzz afiliação ativa', codigo: 'PRO8O1V1',
+      afiliação: 'ativa (conferido 2026-12-27; não pendente)',
+      checkout_estado: 'sem oferta/preço/link conferidos; não anunciar até conferir na conta' },
+  },
+  {
+    nome: 'Macaquinho Modelador DivaSlim', categoria: 'moda', preco: null,
+    preco_original: null, comissao: null, link_checkout: '',
+    condicao: '', fonte: 'logzz', origem_id: 'divaslim', ativo: false,
+    dados: { origem: 'logzz afiliação solicitada',
+      afiliação: 'aguardando produtor desde 2026-12-16' },
   },
 ];
 
@@ -769,8 +797,10 @@ const __catalogo = (() => {
 // - Logzz02:    logzz02-api não expõe catálogo público (404 em
 //               /api/produtos, /api/catalogo, /api/dados/produtos...).
 //               Entram só os produtos verificados de sincronizar.cjs
-//               (Aspirador com preço/comissão conferidos; Progressiva
-//               sem preço até conferir link novo). Nada inventado.
+//               (Aspirador e Progressiva com preço/comissão
+//               conferidos em 27/12; OAMERICAN FIT afiliação ativa
+//               sem oferta conferida; Macaquinho DivaSlim aguardando
+//               produtor desde 16/12). Nada inventado.
 // - InvistaTop01: invistatop01-api /api/properties público, hoje []
 //               (0 imóveis é fato; ?status=inactive também []). As
 //               categorias virão do campo type quando houver imóvel.
@@ -872,7 +902,14 @@ function mapearProdutoMotos(item, categoriasPorId) {
   const temDesconto = desconto != null && desconto > 0 &&
     preco != null && desconto < preco;
   const cat = categoriasPorId && categoriasPorId[String(item.category_id)];
-  const categoria = (cat && (cat.nome || cat)) || item.brand || '';
+  // Item sem categoria na origem (category_id nulo/órfão): categoria
+  // real do departamento, nunca o brand cru ("moto"). A correção na
+  // origem é a ação corrigir_categorias_orfas da motos03-api; aqui é
+  // a rede de segurança da sincronização, com a marca em dados.
+  const categoriaCorrigida = !cat;
+  const categoria = (cat && (cat.nome || cat)) ||
+    (String(item.store_code || '') === 'imoveis'
+      ? 'Casas' : 'Eletrônicos e Acessórios');
   return {
     nome: texto(item.name),
     categoria: texto(categoria),
@@ -890,6 +927,7 @@ function mapearProdutoMotos(item, categoriasPorId) {
       store_code: item.store_code || null,
       departamento: texto((cat && cat.departamento) || item.store_code || ''),
       category_id: item.category_id || null,
+      categoria_corrigida: categoriaCorrigida || undefined,
       stock: numero(item.stock),
       status_origem: item.status || null,
       reference: item.reference || null,
@@ -1222,6 +1260,36 @@ const PROMESSAS_PROIBIDAS = [
   'antes e depois', 'sem risco nenhum',
 ];
 
+// Modelos padrão de resposta WhatsApp (pt-BR). Sem preço fixo nem
+// promessa irreal: preço/produto/link entram por variável na hora do
+// rascunho, e o rascunho ainda passa pela validação e pela aprovação.
+const MODELOS_WHATSAPP_PADRAO = [
+  { nome: 'WhatsApp — Saudação', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Tudo bem? Obrigado pelo contato. ' +
+      'Como posso ajudar você hoje?' },
+  { nome: 'WhatsApp — Preço e condição', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! O {{produto}} está por {{preco}}. ' +
+      'Esse é o valor que aparece na finalização do pedido; se quiser, ' +
+      'te passo o link para você conferir com calma antes de confirmar.' },
+  { nome: 'WhatsApp — Link do pedido', canal: 'whatsapp',
+    texto: 'Te passo o link do {{produto}} para você ver preço, prazo e ' +
+      'condições direto na página, sem compromisso: {{link}}' },
+  { nome: 'WhatsApp — Entrega e pagamento na entrega', canal: 'whatsapp',
+    texto: 'Funciona assim: você faz o pedido pelo link e, quando essa ' +
+      'opção estiver disponível para o seu endereço, o pagamento é feito ' +
+      'na entrega. Confira o valor total e as condições na finalização ' +
+      'antes de confirmar, por favor.' },
+  { nome: 'WhatsApp — Pós-venda', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Passando para saber se chegou tudo ' +
+      'certinho com o {{produto}} e se precisa de alguma ajuda. Se tiver ' +
+      'qualquer problema, me conta por aqui que eu verifico para você.' },
+  { nome: 'WhatsApp — Contenção e recuperação', canal: 'whatsapp',
+    texto: 'Olá, {{primeiro_nome}}! Tivemos um problema técnico no nosso ' +
+      'canal anterior e este é o nosso número oficial de atendimento. Se ' +
+      'você estava falando com a gente, pode continuar por aqui. ' +
+      'Desculpe o transtorno.' },
+];
+
 // ---------- lógica pura (testável sem banco) ----------
 
 function normalizarTelefone(valor) {
@@ -1418,12 +1486,172 @@ function validarRascunho(texto, opcoes) {
 
 function aplicarModelo(textoModelo, contato) {
   const c = contato || {};
+  const d = (c.dados && typeof c.dados === 'object') ? c.dados : {};
   const primeiro = String(c.nome || '').trim().split(/\s+/)[0] || '';
+  // Produto/preço/link: sem valor conhecido, mantém a variável visível
+  // para o Renato preencher — nunca inventa preço nem apaga a lacuna.
+  const produto = c.produto || d.produto || '';
+  const link = c.link || d.link || '';
+  let preco = c.preco != null ? c.preco : d.preco;
+  if (typeof preco === 'number' && !Number.isNaN(preco)) {
+    preco = 'R$ ' + preco.toFixed(2).replace('.', ',');
+  }
+  preco = preco == null ? '' : String(preco).trim();
   return String(textoModelo || '')
     .replace(/\{\{\s*nome\s*\}\}/gi, c.nome || '')
     .replace(/\{\{\s*primeiro_nome\s*\}\}/gi, primeiro)
     .replace(/\{\{\s*telefone\s*\}\}/gi, c.telefone || '')
-    .replace(/\{\{\s*email\s*\}\}/gi, c.email || '');
+    .replace(/\{\{\s*email\s*\}\}/gi, c.email || '')
+    .replace(/\{\{\s*produto\s*\}\}/gi, produto || '{{produto}}')
+    .replace(/\{\{\s*preco\s*\}\}/gi, preco || '{{preco}}')
+    .replace(/\{\{\s*link\s*\}\}/gi, link || '{{link}}');
+}
+
+function normalizarNome(valor) {
+  return semAcento(valor).replace(/\s+/g, ' ');
+}
+
+// Contato já fundido em outro (deduplicar): fica na tabela como
+// histórico, fora de qualquer nova fusão/enriquecimento.
+function contatoMesclado(contato) {
+  const d = (contato && contato.dados) || {};
+  return d.estado === 'mesclado' || d.mesclado_para_id != null ||
+    d.mesclado_para != null;
+}
+
+// Agrupa contatos duplicados por telefone normalizado OU e-mail
+// normalizado (transitivo: A=B pelo telefone e B=C pelo e-mail vira
+// um grupo só). Função pura: não altera a entrada. O principal de
+// cada grupo é o mais antigo (criado_em, depois menor id).
+function agruparDuplicados(contatos) {
+  const lista = (Array.isArray(contatos) ? contatos : [])
+    .filter((c) => c && c.id != null && !contatoMesclado(c))
+    .slice()
+    .sort((a, b) => {
+      const ta = Date.parse(a.criado_em || ''), tb = Date.parse(b.criado_em || '');
+      if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+      return Number(a.id) - Number(b.id);
+    });
+  const pai = lista.map((_, i) => i);
+  const raiz = (i) => { while (pai[i] !== i) { pai[i] = pai[pai[i]]; i = pai[i]; } return i; };
+  const unir = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[rb] = ra; };
+  const primeiroPorChave = new Map();
+  lista.forEach((c, i) => {
+    const tel = normalizarTelefone(c.telefone);
+    const email = normalizarEmail(c.email);
+    for (const chave of [tel && 'telefone:' + tel, email && 'email:' + email]) {
+      if (!chave) continue;
+      if (primeiroPorChave.has(chave)) unir(primeiroPorChave.get(chave), i);
+      else primeiroPorChave.set(chave, i);
+    }
+  });
+  const grupos = new Map();
+  lista.forEach((c, i) => {
+    const r = raiz(i);
+    if (!grupos.has(r)) grupos.set(r, []);
+    grupos.get(r).push(c);
+  });
+  return [...grupos.values()]
+    .filter((g) => g.length > 1)
+    .map((g) => {
+      const contagem = {};
+      for (const c of g) {
+        const tel = normalizarTelefone(c.telefone);
+        const email = normalizarEmail(c.email);
+        if (tel) contagem['telefone:' + tel] = (contagem['telefone:' + tel] || 0) + 1;
+        if (email) contagem['email:' + email] = (contagem['email:' + email] || 0) + 1;
+      }
+      return { principal: g[0], duplicados: g.slice(1), contatos: g,
+        chaves: Object.keys(contagem).filter((k) => contagem[k] > 1) };
+    })
+    .sort((a, b) => Number(a.principal.id) - Number(b.principal.id));
+}
+
+// Ids de origem de um contato (existente ou vindo do CRM Motos), em
+// todas as formas conhecidas: 'motos:7', '7', dados.origem_id etc.
+function idsOrigemDe(bruto, normalizado, idEhDaOrigem) {
+  const b = bruto || {};
+  const d = (b.dados && typeof b.dados === 'object') ? b.dados : {};
+  const ids = new Set();
+  const junta = (v) => {
+    if (v == null || String(v).trim() === '') return;
+    const s = String(v).trim();
+    ids.add(s);
+    ids.add(s.replace(/^motos:/i, ''));
+    ids.add('motos:' + s.replace(/^motos:/i, ''));
+  };
+  junta(b.identificador_externo); junta(b.external_id); junta(b.origem_id);
+  // b.id só é id de origem no contato vindo do CRM; no contato já
+  // gravado, id é a chave do Inbox e não pode casar com id do Motos.
+  if (idEhDaOrigem) junta(b.id);
+  junta(d.origem_id); junta(d.motos_id); junta(d.id);
+  if (normalizado) junta(normalizado.identificador_externo);
+  return ids;
+}
+
+// Planeja o enriquecimento vindo do CRM Motos: casa por id de origem
+// ou nome normalizado (único; ambíguo não casa) e só preenche
+// telefone/e-mail VAZIOS — nunca sobrescreve dado existente, nem usa
+// telefone/e-mail que já pertence a outro contato (índice único).
+// Função pura: devolve as atualizações para a rota gravar.
+function planejarEnriquecimento(existentes, recebidos) {
+  const trabalho = (Array.isArray(existentes) ? existentes : [])
+    .filter((c) => c && c.id != null && !contatoMesclado(c))
+    .map((c) => Object.assign({}, c));
+  const donoTelefone = new Map(), donoEmail = new Map();
+  for (const c of trabalho) {
+    const tel = normalizarTelefone(c.telefone);
+    const email = normalizarEmail(c.email);
+    if (tel && !donoTelefone.has(tel)) donoTelefone.set(tel, c.id);
+    if (email && !donoEmail.has(email)) donoEmail.set(email, c.id);
+  }
+  const atualizacoes = [];
+  const atualizadosIds = new Set();
+  let semCasamento = 0;
+  const semCasamentoDetalhes = [];
+  for (const bruto of (Array.isArray(recebidos) ? recebidos : [])) {
+    const novo = normalizarContatoBruto(bruto, 'motos');
+    const ids = idsOrigemDe(bruto, novo, true);
+    let alvo = null;
+    const porId = trabalho.filter((c) => {
+      const dele = idsOrigemDe(c, null, false);
+      return [...ids].some((id) => dele.has(id));
+    });
+    if (porId.length === 1) alvo = porId[0];
+    else if (!porId.length && normalizarNome(novo.nome)) {
+      const porNome = trabalho.filter((c) =>
+        normalizarNome(c.nome) === normalizarNome(novo.nome));
+      if (porNome.length === 1) alvo = porNome[0];
+    }
+    if (!alvo) {
+      semCasamento++;
+      semCasamentoDetalhes.push({ nome: novo.nome || '',
+        identificador_externo: novo.identificador_externo || '' });
+      continue;
+    }
+    const mudanca = { id: alvo.id, nome: alvo.nome || '',
+      telefone: alvo.telefone || '', email: alvo.email || '', campos: [] };
+    if (!String(alvo.telefone || '').trim() && novo.telefone &&
+        (!donoTelefone.has(novo.telefone) ||
+          donoTelefone.get(novo.telefone) === alvo.id)) {
+      mudanca.telefone = novo.telefone;
+      mudanca.campos.push('telefone');
+    }
+    if (!String(alvo.email || '').trim() && novo.email &&
+        (!donoEmail.has(novo.email) || donoEmail.get(novo.email) === alvo.id)) {
+      mudanca.email = novo.email;
+      mudanca.campos.push('email');
+    }
+    if (!mudanca.campos.length) continue; // casou, mas nada a preencher
+    alvo.telefone = mudanca.telefone;
+    alvo.email = mudanca.email;
+    if (mudanca.telefone) donoTelefone.set(normalizarTelefone(mudanca.telefone), alvo.id);
+    if (mudanca.email) donoEmail.set(normalizarEmail(mudanca.email), alvo.id);
+    atualizacoes.push(mudanca);
+    atualizadosIds.add(alvo.id);
+  }
+  return { atualizacoes, atualizados: atualizadosIds.size,
+    sem_casamento: semCasamento, sem_casamento_detalhes: semCasamentoDetalhes };
 }
 
 // Estado de conexão derivado da tabela canais: só está conectado para
@@ -1824,6 +2052,134 @@ function criarInbox(deps) {
         return json(200, { contatos: rows, total: rows.length });
       }
 
+      // Deduplicar contatos: funde duplicados (telefone/e-mail
+      // normalizados) no mais antigo. Move conversas e etiquetas,
+      // preenche campos vazios do principal e marca o duplicado como
+      // mesclado em dados, sem apagar linha. Idempotente: mesclado
+      // sai dos grupos, então rodar de novo não funde nada. Nada envia.
+      if (caminho === '/api/inbox/deduplicar' && req.method === 'POST') {
+        const contatos = await sql(env,
+          'select * from inbox_contatos order by id', []);
+        const grupos = agruparDuplicados(contatos);
+        let mesclados = 0;
+        const detalhes = [];
+        for (const grupo of grupos) {
+          const principal = Object.assign({}, grupo.principal,
+            { dados: Object.assign({}, grupo.principal.dados || {}) });
+          for (const duplicado of grupo.duplicados) {
+            const conversasMovidas = await sql(env,
+              `update inbox_conversas set contato_id = $2, atualizado_em = now()
+               where contato_id = $1 returning id`,
+              [duplicado.id, principal.id]);
+            await sql(env,
+              `update inbox_mensagens set contato_id = $2, atualizado_em = now()
+               where contato_id = $1 returning id`,
+              [duplicado.id, principal.id]);
+            // Etiquetas do contato duplicado passam ao principal
+            // (as das conversas já acompanham as conversas movidas).
+            await sql(env,
+              `insert into inbox_contato_etiquetas (contato_id, etiqueta_id)
+               select $2, etiqueta_id from inbox_contato_etiquetas
+               where contato_id = $1 on conflict do nothing
+               returning etiqueta_id`,
+              [duplicado.id, principal.id]);
+            await sql(env,
+              `delete from inbox_contato_etiquetas
+               where contato_id = $1 returning etiqueta_id`,
+              [duplicado.id]);
+            const preenchidos = [];
+            if (!String(principal.nome || '').trim() && duplicado.nome) {
+              principal.nome = duplicado.nome; preenchidos.push('nome');
+            }
+            if (!String(principal.telefone || '').trim() &&
+                normalizarTelefone(duplicado.telefone)) {
+              principal.telefone = normalizarTelefone(duplicado.telefone);
+              preenchidos.push('telefone');
+            }
+            if (!String(principal.email || '').trim() &&
+                normalizarEmail(duplicado.email)) {
+              principal.email = normalizarEmail(duplicado.email);
+              preenchidos.push('email');
+            }
+            if (!principal.identificador_externo &&
+                duplicado.identificador_externo &&
+                principal.canal === duplicado.canal) {
+              principal.identificador_externo = duplicado.identificador_externo;
+              preenchidos.push('identificador_externo');
+            }
+            for (const [chave, valor] of Object.entries(duplicado.dados || {})) {
+              if (!(chave in principal.dados) &&
+                  !['estado', 'mesclado_para_id', 'mesclado_para',
+                    'mesclado_em'].includes(chave)) {
+                principal.dados[chave] = valor;
+              }
+            }
+            // Marca o duplicado ANTES de gravar o principal: limpar
+            // telefone/e-mail/identificador dele libera os índices
+            // únicos para o principal receber os valores fundidos.
+            // Os originais ficam guardados em dados (nada se perde).
+            await sql(env,
+              `update inbox_contatos set telefone = '', email = '',
+                 identificador_externo = null, dados = $2::jsonb,
+                 atualizado_em = now() where id = $1 returning *`,
+              [duplicado.id, JSON.stringify(Object.assign({},
+                duplicado.dados || {}, {
+                  estado: 'mesclado',
+                  mesclado_para_id: principal.id,
+                  mesclado_em: new Date().toISOString(),
+                  telefone_original: duplicado.telefone || '',
+                  email_original: duplicado.email || '',
+                  identificador_original: duplicado.identificador_externo || null,
+                }))]);
+            await sql(env,
+              `update inbox_contatos set nome = $2, telefone = $3,
+                 email = $4, identificador_externo = $5, dados = $6::jsonb,
+                 atualizado_em = now() where id = $1 returning *`,
+              [principal.id, principal.nome || '', principal.telefone || '',
+               principal.email || '', principal.identificador_externo || null,
+               JSON.stringify(principal.dados)]);
+            mesclados++;
+            detalhes.push({ principal_id: principal.id,
+              duplicado_id: duplicado.id, chaves: grupo.chaves,
+              conversas_movidas: conversasMovidas.length,
+              campos_preenchidos: preenchidos });
+          }
+        }
+        return json(200, { ok: true, grupos: grupos.length, mesclados,
+          detalhes, enviados: 0,
+          aviso: 'Duplicados fundidos no contato mais antigo e marcados ' +
+            'como mesclados (linha mantida). Nada foi apagado nem enviado.' });
+      }
+
+      // Enriquecer com contatos do CRM Motos: preenche telefone/e-mail
+      // vazios casando por id de origem ou nome normalizado. Nunca
+      // sobrescreve dado existente e não cria contato novo. Nada envia.
+      if (caminho === '/api/inbox/enriquecer' && req.method === 'POST') {
+        if (!Array.isArray(corpo.contatos)) {
+          throw erro(400, 'Envie contatos[] com os contatos do CRM Motos');
+        }
+        if (corpo.contatos.length > LIMITE_IMPORTACAO) {
+          throw erro(413, 'Enriquecimento com ' + corpo.contatos.length +
+            ' contatos passa do limite de ' + LIMITE_IMPORTACAO +
+            ' por vez (anti-massa). Divida em partes menores.');
+        }
+        const existentes = await sql(env,
+          'select * from inbox_contatos order by id', []);
+        const plano = planejarEnriquecimento(existentes, corpo.contatos);
+        for (const mudanca of plano.atualizacoes) {
+          await sql(env,
+            `update inbox_contatos set telefone = $2, email = $3,
+               atualizado_em = now() where id = $1 returning *`,
+            [mudanca.id, mudanca.telefone || '', mudanca.email || '']);
+        }
+        return json(200, { ok: true, atualizados: plano.atualizados,
+          sem_casamento: plano.sem_casamento,
+          sem_casamento_detalhes: plano.sem_casamento_detalhes,
+          atualizacoes: plano.atualizacoes, enviados: 0,
+          aviso: 'Só telefone/e-mail vazios foram preenchidos; nenhum ' +
+            'dado existente foi sobrescrito e nada foi enviado.' });
+      }
+
       // Detalhe da conversa com mensagens e etiquetas.
       const mConversa = caminho.match(/^\/api\/inbox\/conversa\/(\d+)$/);
       if (mConversa && req.method === 'GET') {
@@ -1943,6 +2299,11 @@ function criarInbox(deps) {
           canal_estado: canalRow ? canalRow.estado : '',
           identicos_recentes: identicos[0] ? identicos[0].total : 0,
         });
+        const variavelAberta = texto.match(/\{\{\s*[\wÀ-ÿ]+\s*\}\}/);
+        if (variavelAberta) {
+          problemas.push('Variável ' + variavelAberta[0] + ' sem preencher: ' +
+            'complete produto/preço/link antes de gravar o rascunho.');
+        }
         if (problemas.length) {
           throw erro(422, 'Contenção barrou o rascunho: ' + problemas.join(' '));
         }
@@ -2071,6 +2432,32 @@ function criarInbox(deps) {
           etiquetas: await etiquetasDaConversa(env, conversaId) });
       }
 
+      // Semeia os modelos padrão de WhatsApp (idempotente: nome+canal
+      // únicos, conflito não duplica nem sobrescreve edição do Renato).
+      // Aparecem no GET /api/inbox/modelos?canal=whatsapp. Nada envia.
+      if (caminho === '/api/inbox/modelos/padrao-whatsapp' && req.method === 'POST') {
+        let criados = 0;
+        for (const modelo of MODELOS_WHATSAPP_PADRAO) {
+          const problemas = validarRascunho(modelo.texto, {});
+          if (problemas.length) {
+            throw erro(422, 'Modelo padrão barrado pela contenção ("' +
+              modelo.nome + '"): ' + problemas.join(' '));
+          }
+          const rows = await sql(env,
+            `insert into inbox_modelos (nome, canal, texto, ativo)
+             values ($1,$2,$3,$4)
+             on conflict (nome, canal) do nothing returning *`,
+            [modelo.nome, modelo.canal, modelo.texto, true]);
+          if (rows.length) criados++;
+        }
+        return json(200, { ok: true, criados,
+          existentes: MODELOS_WHATSAPP_PADRAO.length - criados,
+          total: MODELOS_WHATSAPP_PADRAO.length,
+          modelos: MODELOS_WHATSAPP_PADRAO.map((m) => m.nome), enviados: 0,
+          aviso: 'Modelos padrão de WhatsApp semeados. Modelo não envia ' +
+            'nada: só preenche rascunho para aprovação.' });
+      }
+
       // CRUD simples de modelos.
       if (caminho === '/api/inbox/modelos' && req.method === 'GET') {
         const rows = await sql(env,
@@ -2167,6 +2554,1127 @@ function criarInbox(deps) {
 
 return { criarInbox };
 })();
+const __calendario = (() => {
+// Calendário, fila e métricas das publicações do Dinka02 — módulo novo,
+// sem dependências: mesmo código no Node local e no Cloudflare Worker
+// (gerar-worker embute). Padrão api/inbox.cjs: factory criarCalendario({sql}),
+// tratar(req,env) -> Response|null, sql(env,texto,params).
+//
+// Travas (regras do Renato, iguais às do orquestrador):
+// - NADA é postado nem agendado por este módulo. Calendário e fila são
+//   só leitura do que já existe em publicacoes/publicacao_canais/canais;
+//   métrica é registro MANUAL do que ele viu no canal (visualizações,
+//   cliques, respostas, pedidos, receita) — nenhum número é inventado
+//   nem buscado em rede social.
+// - Tudo Admin (x-admin-token ou Bearer, env.ADMIN_TOKEN), como o Inbox.
+// - Só reivindica as 4 rotas dele; qualquer outra /api/publicacoes/*
+//   devolve null e segue para o dinka02.cjs (aprovar, montar-fila...).
+//   ATENÇÃO na ligação: tentar calendario.tratar ANTES de dinka02.tratar,
+//   porque o dinka02 reivindica /api/publicacoes* e responde 404 no resto.
+// - Dia do calendário é o dia em America/Sao_Paulo (data de referência =
+//   agendada_para, ou criado_em quando não há agendamento).
+// Requer db/calendario.sql aplicado (tabela publicacao_metricas).
+'use strict';
+
+const FUSO = 'America/Sao_Paulo';
+const DIAS_PADRAO = 7;
+const DIAS_MAX = 31;
+const LIMITE_FILA = 500;
+
+// ---------- lógica pura (testável sem banco) ----------
+
+// 'YYYY-MM-DD' válido de verdade (rejeita 2026-02-30 etc.) ou null.
+function dataValida(texto) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(texto || '').trim());
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+    d.getUTCDate() === +m[3] ? m[0] : null;
+}
+
+function somarDias(dataIso, dias) {
+  const [a, m, d] = dataIso.split('-').map(Number);
+  return new Date(Date.UTC(a, m - 1, d + dias)).toISOString().slice(0, 10);
+}
+
+// Dia (YYYY-MM-DD em America/Sao_Paulo) de um timestamptz/Date/ISO.
+// Sem fuso no texto ('2026-12-28 10:00'), vale a data escrita.
+function diaLocal(valor) {
+  if (!valor) return null;
+  if (typeof valor === 'string') {
+    const s = valor.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return dataValida(s);
+    if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) return dataValida(s.slice(0, 10));
+  }
+  const d = valor instanceof Date ? valor : new Date(valor);
+  if (Number.isNaN(d.getTime())) return null;
+  // en-CA formata como YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(d);
+}
+
+function referenciaDe(pub) {
+  return pub.agendada_para || pub.criado_em || null;
+}
+
+// Grade de `dias` dias a partir de `inicio` (YYYY-MM-DD), agrupando as
+// publicações pelo dia da data de referência. Fora da janela fica fora
+// (contado em fora_da_janela); dia sem publicação aparece vazio.
+function agruparSemana(publicacoes, inicio, dias) {
+  const ini = dataValida(inicio);
+  if (!ini) {
+    throw Object.assign(
+      new Error('inicio inválido: use YYYY-MM-DD (ex.: 2026-12-28)'),
+      { status: 400 });
+  }
+  let n = parseInt(dias, 10);
+  if (Number.isNaN(n)) n = DIAS_PADRAO;
+  n = Math.min(DIAS_MAX, Math.max(1, n));
+
+  const grade = [];
+  const porDia = {};
+  for (let i = 0; i < n; i++) {
+    const data = somarDias(ini, i);
+    const [a, m, d] = data.split('-').map(Number);
+    const dia = {
+      data,
+      dia_semana: new Date(Date.UTC(a, m - 1, d)).getUTCDay(), // 0=domingo
+      publicacoes: [],
+    };
+    grade.push(dia);
+    porDia[data] = dia;
+  }
+
+  let total = 0, fora = 0;
+  for (const pub of publicacoes || []) {
+    const ref = referenciaDe(pub);
+    const dia = diaLocal(ref);
+    if (!dia || !porDia[dia]) { fora++; continue; }
+    porDia[dia].publicacoes.push(Object.assign({}, pub, {
+      data_referencia: ref instanceof Date ? ref.toISOString() : ref,
+      agendada: Boolean(pub.agendada_para),
+      canais: Array.isArray(pub.canais) ? pub.canais : [],
+    }));
+    total++;
+  }
+  for (const dia of grade) {
+    dia.publicacoes.sort((x, y) =>
+      String(x.data_referencia).localeCompare(String(y.data_referencia)) ||
+      (Number(x.id) || 0) - (Number(y.id) || 0));
+    dia.total = dia.publicacoes.length;
+  }
+  return {
+    inicio: ini,
+    fim: somarDias(ini, n - 1),          // último dia da grade (inclusivo)
+    fim_exclusivo: somarDias(ini, n),
+    dias: n,
+    grade,
+    total,
+    fora_da_janela: fora,
+  };
+}
+
+// Fila de publicacao_canais agrupada por canal, itens na ordem do
+// agendamento (sem data por último), com contagem por estado.
+function agruparFila(linhas) {
+  const porCanal = new Map();
+  for (const l of linhas || []) {
+    const canalId = l.canal_id != null ? Number(l.canal_id) : null;
+    if (!porCanal.has(canalId)) {
+      porCanal.set(canalId, {
+        canal_id: canalId,
+        canal_nome: l.canal_nome || '',
+        canal_tipo: l.canal_tipo || '',
+        canal_estado: l.canal_estado || '',
+        canal_papel: l.canal_papel || 'principal',
+        total: 0,
+        por_estado: {},
+        itens: [],
+      });
+    }
+    const grupo = porCanal.get(canalId);
+    const item = Object.assign({}, l, {
+      agendada_para: l.agendada_para || l.publicacao_agendada_para || null,
+    });
+    grupo.itens.push(item);
+    grupo.total++;
+    const estado = item.estado || 'preparada_sem_postar';
+    grupo.por_estado[estado] = (grupo.por_estado[estado] || 0) + 1;
+  }
+  const grupos = [...porCanal.values()];
+  for (const g of grupos) {
+    g.itens.sort((x, y) => {
+      const a = x.agendada_para ? String(x.agendada_para) : null;
+      const b = y.agendada_para ? String(y.agendada_para) : null;
+      if (a && b) return a.localeCompare(b) || (Number(x.id) || 0) - (Number(y.id) || 0);
+      if (a) return -1;
+      if (b) return 1;
+      return (Number(x.id) || 0) - (Number(y.id) || 0);
+    });
+  }
+  grupos.sort((x, y) => (x.canal_id || 0) - (y.canal_id || 0));
+  return grupos;
+}
+
+const CAMPOS_METRICA = ['visualizacoes', 'cliques', 'respostas', 'pedidos'];
+
+function numero(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+function arredondar(v, casas) {
+  const f = 10 ** casas;
+  return Math.round(v * f) / f;
+}
+
+function somarMetricas(linhas) {
+  const t = { registros: (linhas || []).length };
+  for (const campo of CAMPOS_METRICA) {
+    t[campo] = (linhas || []).reduce((s, l) => s + numero(l[campo]), 0);
+  }
+  t.receita = arredondar(
+    (linhas || []).reduce((s, l) => s + numero(l.receita), 0), 2);
+  // Conversão cliques -> pedidos. Sem cliques não há conversão: null,
+  // nunca 0 inventado.
+  t.conversao_cliques_pedidos = t.cliques > 0
+    ? arredondar(t.pedidos / t.cliques, 4) : null;
+  t.conversao_percentual = t.cliques > 0
+    ? arredondar((t.pedidos / t.cliques) * 100, 2) : null;
+  t.taxa_clique = t.visualizacoes > 0
+    ? arredondar(t.cliques / t.visualizacoes, 4) : null;
+  t.receita_por_pedido = t.pedidos > 0
+    ? arredondar(t.receita / t.pedidos, 2) : null;
+  return t;
+}
+
+// Totais das métricas manuais + quebra por canal (canal_id null =
+// registro sem canal especificado).
+function resumirMetricas(linhas) {
+  const lista = linhas || [];
+  const porCanalMap = new Map();
+  for (const l of lista) {
+    const canalId = l.canal_id != null ? Number(l.canal_id) : null;
+    if (!porCanalMap.has(canalId)) {
+      porCanalMap.set(canalId, {
+        canal_id: canalId, canal_nome: l.canal_nome || '', linhas: [],
+      });
+    }
+    porCanalMap.get(canalId).linhas.push(l);
+  }
+  const por_canal = [...porCanalMap.values()]
+    .sort((x, y) => (x.canal_id == null ? Infinity : x.canal_id) -
+                    (y.canal_id == null ? Infinity : y.canal_id))
+    .map((g) => Object.assign(
+      { canal_id: g.canal_id, canal_nome: g.canal_nome },
+      somarMetricas(g.linhas)));
+  return { totais: somarMetricas(lista), por_canal };
+}
+
+// Valida/normaliza o corpo do POST de métrica. Lança erro 400 com o
+// motivo em português; nada é gravado se algo estiver errado.
+function normalizarMetrica(corpo) {
+  const b = corpo || {};
+  const metrica = { observacao: String(b.observacao || '').trim().slice(0, 1000) };
+  for (const campo of CAMPOS_METRICA) {
+    if (b[campo] == null || b[campo] === '') { metrica[campo] = 0; continue; }
+    const n = Number(b[campo]);
+    if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+      throw Object.assign(new Error(
+        campo + ' tem de ser um número inteiro maior ou igual a zero'),
+        { status: 400 });
+    }
+    metrica[campo] = n;
+  }
+  if (b.receita == null || b.receita === '') metrica.receita = 0;
+  else {
+    const r = Number(String(b.receita).replace(',', '.'));
+    if (!Number.isFinite(r) || r < 0) {
+      throw Object.assign(new Error(
+        'receita tem de ser um valor maior ou igual a zero (ex.: 139.99)'),
+        { status: 400 });
+    }
+    metrica.receita = arredondar(r, 2);
+  }
+  metrica.canal_id = null;
+  if (b.canal_id != null && b.canal_id !== '') {
+    const c = parseInt(b.canal_id, 10);
+    if (Number.isNaN(c) || c <= 0) {
+      throw Object.assign(new Error('canal_id inválido'), { status: 400 });
+    }
+    metrica.canal_id = c;
+  }
+  metrica.registrado_em = null;
+  if (b.registrado_em) {
+    const d = new Date(b.registrado_em);
+    if (Number.isNaN(d.getTime())) {
+      throw Object.assign(new Error(
+        'registrado_em inválido: use data/hora ISO (ex.: 2026-12-28T12:00:00-03:00)'),
+        { status: 400 });
+    }
+    metrica.registrado_em = d.toISOString();
+  }
+  const temNumero = CAMPOS_METRICA.some((c) => metrica[c] > 0) ||
+    metrica.receita > 0;
+  if (!temNumero && !metrica.observacao) {
+    throw Object.assign(new Error(
+      'Informe ao menos um número (visualizacoes, cliques, respostas, ' +
+      'pedidos ou receita) ou uma observacao'), { status: 400 });
+  }
+  return metrica;
+}
+
+// ---------- módulo com rotas /api/publicacoes/{calendario,fila,:id/metricas} ----------
+
+function criarCalendario(deps) {
+  const sql = deps && (deps.sql || deps.sqlNeon);
+  if (!sql) throw new Error('criarCalendario precisa de { sql } (sql(env, query, params))');
+
+  function json(status, corpo) {
+    return new Response(JSON.stringify(corpo), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' },
+    });
+  }
+  const erro = (status, msg) => Object.assign(new Error(msg), { status });
+  const inteiro = (v, padrao, min, max) => {
+    const n = parseInt(v, 10);
+    return Number.isNaN(n) ? padrao : Math.min(max, Math.max(min, n));
+  };
+
+  function exigirAdmin(req, env) {
+    if (!env.ADMIN_TOKEN) throw erro(503, 'ADMIN_TOKEN não configurado no servidor; calendário desligado');
+    const cab = req.headers.get('x-admin-token') ||
+      (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!cab || cab !== env.ADMIN_TOKEN) throw erro(401, 'Token Admin ausente ou inválido');
+  }
+
+  async function publicacaoOu404(env, id) {
+    const rows = await sql(env,
+      'select id, titulo, estado, agendada_para, criado_em from publicacoes where id = $1',
+      [id]);
+    if (!rows.length) throw erro(404, 'Publicação não encontrada: ' + id);
+    return rows[0];
+  }
+
+  async function tratar(req, env) {
+    const url = new URL(req.url);
+    const caminho = url.pathname.replace(/\/+$/, '') || '/';
+    const mMetricas = caminho.match(/^\/api\/publicacoes\/(\d+)\/metricas$/);
+    const ehCalendario = caminho === '/api/publicacoes/calendario';
+    const ehFila = caminho === '/api/publicacoes/fila';
+    if (!ehCalendario && !ehFila && !mMetricas) return null; // segue p/ dinka02
+    try {
+      if (req.method === 'OPTIONS') return json(204, {});
+      exigirAdmin(req, env);
+      const q = url.searchParams;
+
+      // Grade semanal: publicações por dia (agendada_para ou criado_em),
+      // com estado e os canais de cada uma. Só leitura.
+      if (ehCalendario) {
+        if (req.method !== 'GET') throw erro(405, 'Calendário é só leitura (GET)');
+        const inicio = q.get('inicio') || diaLocal(new Date());
+        if (!dataValida(inicio)) {
+          throw erro(400, 'inicio inválido: use YYYY-MM-DD (ex.: 2026-12-28)');
+        }
+        const dias = inteiro(q.get('dias'), DIAS_PADRAO, 1, DIAS_MAX);
+        const rows = await sql(env,
+          `select p.*,
+             coalesce((select jsonb_agg(jsonb_build_object(
+                         'canal_id', pc.canal_id, 'canal_nome', c.nome,
+                         'canal_tipo', c.tipo, 'estado', pc.estado,
+                         'agendada_para', pc.agendada_para,
+                         'publicada_em', pc.publicada_em,
+                         'url_publicada', pc.url_publicada)
+                       order by c.id)
+                       from publicacao_canais pc
+                       join canais c on c.id = pc.canal_id
+                       where pc.publicacao_id = p.id), '[]'::jsonb) as canais
+           from publicacoes p
+           where coalesce(p.agendada_para, p.criado_em) >=
+                   ($1::date::timestamp at time zone 'America/Sao_Paulo')
+             and coalesce(p.agendada_para, p.criado_em) <
+                   (($1::date + $2::int)::timestamp at time zone 'America/Sao_Paulo')
+           order by coalesce(p.agendada_para, p.criado_em), p.id`,
+          [inicio, dias]);
+        return json(200, Object.assign({ ok: true },
+          agruparSemana(rows, inicio, dias),
+          { aviso: 'Só leitura: calendário não posta nem agenda nada.' }));
+      }
+
+      // Fila por canal: estado e agendamento de cada pacote preparado.
+      if (ehFila) {
+        if (req.method !== 'GET') throw erro(405, 'Fila é só leitura (GET)');
+        const condicoes = [], params = [];
+        let canalId = null;
+        if (q.get('canal_id')) {
+          canalId = parseInt(q.get('canal_id'), 10);
+          if (Number.isNaN(canalId) || canalId <= 0) {
+            throw erro(400, 'canal_id inválido');
+          }
+          params.push(canalId);
+          condicoes.push('pc.canal_id = $' + params.length);
+        }
+        const estado = (q.get('estado') || '').trim();
+        if (estado) {
+          params.push(estado);
+          condicoes.push('pc.estado = $' + params.length);
+        }
+        params.push(inteiro(q.get('limite'), LIMITE_FILA, 1, LIMITE_FILA));
+        const rows = await sql(env,
+          `select pc.*, c.nome as canal_nome, c.tipo as canal_tipo,
+                  c.estado as canal_estado, c.papel as canal_papel,
+                  p.titulo as publicacao_titulo,
+                  p.estado as publicacao_estado,
+                  p.agendada_para as publicacao_agendada_para
+           from publicacao_canais pc
+           join canais c on c.id = pc.canal_id
+           join publicacoes p on p.id = pc.publicacao_id
+           ${condicoes.length ? 'where ' + condicoes.join(' and ') : ''}
+           order by c.id,
+                    coalesce(pc.agendada_para, p.agendada_para) nulls last,
+                    pc.id
+           limit $${params.length}`, params);
+        const porCanal = agruparFila(rows);
+        return json(200, {
+          ok: true,
+          total: rows.length,
+          filtros: { canal_id: canalId, estado: estado || null },
+          por_canal: porCanal,
+          aviso: 'Só leitura: fila mostra os pacotes por canal; nada é postado aqui.',
+        });
+      }
+
+      // Métricas manuais de uma publicação: registrar e listar/totalizar.
+      const id = parseInt(mMetricas[1], 10);
+      if (req.method === 'POST') {
+        const corpo = await req.json().catch(() => ({}));
+        const metrica = normalizarMetrica(corpo);
+        const publicacao = await publicacaoOu404(env, id);
+        if (metrica.canal_id) {
+          const canais = await sql(env,
+            'select id, nome, tipo, estado from canais where id = $1',
+            [metrica.canal_id]);
+          if (!canais.length) {
+            throw erro(404, 'Canal não encontrado: ' + metrica.canal_id);
+          }
+        }
+        const rows = await sql(env,
+          `insert into publicacao_metricas
+             (publicacao_id, canal_id, visualizacoes, cliques, respostas,
+              pedidos, receita, observacao, origem, registrado_em)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,'manual',
+                   coalesce($9::timestamptz, now()))
+           returning *`,
+          [id, metrica.canal_id, metrica.visualizacoes, metrica.cliques,
+           metrica.respostas, metrica.pedidos, metrica.receita,
+           metrica.observacao, metrica.registrado_em]);
+        return json(201, {
+          ok: true,
+          publicacao: { id: publicacao.id, titulo: publicacao.titulo,
+            estado: publicacao.estado },
+          metrica: rows[0] || Object.assign({ publicacao_id: id }, metrica),
+          aviso: 'Métrica manual registrada. Nada foi postado nem buscado em rede social.',
+        });
+      }
+      if (req.method === 'GET') {
+        const publicacao = await publicacaoOu404(env, id);
+        const condicoes = ['m.publicacao_id = $1'], params = [id];
+        let canalId = null;
+        if (q.get('canal_id')) {
+          canalId = parseInt(q.get('canal_id'), 10);
+          if (Number.isNaN(canalId) || canalId <= 0) {
+            throw erro(400, 'canal_id inválido');
+          }
+          params.push(canalId);
+          condicoes.push('m.canal_id = $' + params.length);
+        }
+        const rows = await sql(env,
+          `select m.*, c.nome as canal_nome, c.tipo as canal_tipo
+           from publicacao_metricas m
+           left join canais c on c.id = m.canal_id
+           where ${condicoes.join(' and ')}
+           order by m.registrado_em desc, m.id desc`, params);
+        const resumo = resumirMetricas(rows);
+        return json(200, {
+          ok: true,
+          publicacao: { id: publicacao.id, titulo: publicacao.titulo,
+            estado: publicacao.estado },
+          filtros: { canal_id: canalId },
+          metricas: rows,
+          totais: resumo.totais,
+          por_canal: resumo.por_canal,
+          aviso: 'Totais somam só os registros manuais listados.',
+        });
+      }
+      throw erro(405, 'Método não aceito em métricas: use GET ou POST');
+    } catch (e) {
+      return json(e.status || 500, { erro: e.message || 'Erro interno' });
+    }
+  }
+
+  return { tratar };
+}
+
+
+return { criarCalendario };
+})();
+const __erp = (() => {
+// Dinka02 — ERP/CRM: pedidos, estoque, compras, resumo e funil de
+// clientes, lendo as tabelas que já existem (pedidos/produtos do
+// schema.sql, inbox_contatos/inbox_conversas do inbox.sql) e a tabela
+// nova compras (db/erp.sql). Módulo sem dependências: mesmo código no
+// Node local e no Cloudflare Worker (gerar-worker embute).
+//
+// Rotas (TODAS só Admin, x-admin-token ou Bearer = env.ADMIN_TOKEN):
+//   GET  /api/dinka02/erp/pedidos        ?estado=&busca=&fonte=&limite=
+//   GET  /api/dinka02/erp/pedidos/:id
+//   GET  /api/dinka02/erp/estoque        ?limite_baixo=5&busca=
+//   GET  /api/dinka02/erp/compras        ?estado=&busca=&fonte=&limite=
+//   GET  /api/dinka02/erp/resumo
+//   GET  /api/dinka02/crm/funil
+//   POST /api/dinka02/erp/sincronizar-motos
+//        corpo { pedidos:[], compras:[], contatos:[] } já buscados da
+//        motos03-api (order_headers/purchase_orders/clientes), OU sem
+//        corpo: busca via binding env.API_MOTOS03 com o token
+//        env.MOTOS_ADMIN_TOKEN. Sem os dois, 422 dizendo o que falta.
+//
+// Regras: upsert idempotente por fonte+origem_id, NUNCA apaga dado
+// (pedido/compra que some da origem fica como está), e nenhum dado
+// pessoal novo é copiado — do pedido só o nome do cliente vai em
+// dados.cliente_nome (telefone/e-mail/endereço/CPF da origem NÃO são
+// trazidos; contato sincronizado guarda só nome + id da origem).
+'use strict';
+
+const ESTADOS_PEDIDO = ['novo', 'confirmado', 'enviado', 'entregue', 'cancelado'];
+const ESTADOS_COMPRA = ['rascunho', 'pedida', 'parcial', 'recebida', 'cancelada'];
+const ETAPAS_FUNIL = ['novo', 'contato', 'pedido', 'cliente'];
+const LIMITE_ESTOQUE_BAIXO_PADRAO = 5;
+const URL_MOTOS03 = 'https://motos03-api.linkportal.workers.dev';
+
+// Mesmo DDL de db/erp.sql: a sincronização executa antes dos upserts
+// (idempotente), igual ao SQL_CATEGORIAS do catalogo.cjs.
+const SQL_ERP = `
+alter table pedidos add column if not exists fonte text default '';
+alter table pedidos add column if not exists origem_id text;
+alter table pedidos add column if not exists dados jsonb default '{}'::jsonb;
+alter table pedidos add column if not exists sincronizado_em timestamptz;
+create unique index if not exists pedidos_fonte_origem_idx
+  on pedidos (fonte, origem_id) where origem_id is not null;
+create index if not exists pedidos_estado_idx
+  on pedidos (estado, criado_em desc);
+create index if not exists pedidos_cliente_origem_idx
+  on pedidos ((dados->>'cliente_origem_id'))
+  where dados->>'cliente_origem_id' is not null;
+create table if not exists compras (
+  id bigint generated always as identity primary key,
+  fonte text not null default '',
+  origem_id text,
+  fornecedor text default '',
+  estado text default 'pedida',
+  valor numeric default 0,
+  prevista_em timestamptz,
+  recebida_em timestamptz,
+  dados jsonb default '{}'::jsonb,
+  sincronizado_em timestamptz,
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now(),
+  unique (fonte, origem_id)
+);
+create index if not exists compras_estado_idx
+  on compras (estado, criado_em desc);
+create index if not exists compras_fornecedor_idx
+  on compras (lower(fornecedor));
+create index if not exists produtos_estoque_idx
+  on produtos (((dados->>'stock')::numeric))
+  where dados->>'stock' ~ '^-?[0-9]+(\\.[0-9]+)?$';
+`;
+
+// ---------- lógica pura (testável sem banco) ----------
+
+function numero(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function texto(v) { return String(v == null ? '' : v).trim(); }
+function semAcento(s) {
+  return texto(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+// Primeiro campo presente (não vazio) entre os aliases da origem.
+function pega(obj, chaves) {
+  for (const k of chaves) {
+    if (obj && obj[k] != null && String(obj[k]).trim() !== '') return obj[k];
+  }
+  return null;
+}
+// Itens da origem sem dado pessoal: só nome do produto, qtd e preço.
+function mapearItens(brutos) {
+  if (!Array.isArray(brutos)) return [];
+  return brutos.map((i) => ({
+    nome: texto(pega(i, ['nome', 'name', 'produto', 'product_name', 'descricao', 'description'])),
+    produto_origem_id: texto(pega(i, ['produto_id', 'product_id', 'item_id', 'id'])) || null,
+    quantidade: numero(pega(i, ['quantidade', 'quantity', 'qty', 'qtd'])),
+    preco: numero(pega(i, ['preco', 'price', 'unit_price', 'valor'])),
+  })).filter((i) => i.nome || i.produto_origem_id);
+}
+
+const MAPA_ESTADO_PEDIDO = {
+  novo: 'novo', new: 'novo', pendente: 'novo', pending: 'novo',
+  aguardando: 'novo', awaiting: 'novo', rascunho: 'novo', draft: 'novo',
+  confirmado: 'confirmado', confirmed: 'confirmado', pago: 'confirmado',
+  paid: 'confirmado', aprovado: 'confirmado', approved: 'confirmado',
+  processando: 'confirmado', processing: 'confirmado',
+  enviado: 'enviado', shipped: 'enviado', despachado: 'enviado',
+  em_transito: 'enviado', in_transit: 'enviado',
+  entregue: 'entregue', delivered: 'entregue', concluido: 'entregue',
+  completed: 'entregue', finalizado: 'entregue', recebido: 'entregue',
+  cancelado: 'cancelado', cancelled: 'cancelado', canceled: 'cancelado',
+  recusado: 'cancelado', rejected: 'cancelado', estornado: 'cancelado',
+  refunded: 'cancelado',
+};
+const MAPA_ESTADO_COMPRA = {
+  rascunho: 'rascunho', draft: 'rascunho',
+  pedida: 'pedida', pedido: 'pedida', pendente: 'pedida', pending: 'pedida',
+  ordered: 'pedida', confirmado: 'pedida', confirmed: 'pedida',
+  aprovado: 'pedida', approved: 'pedida', enviada: 'pedida', sent: 'pedida',
+  parcial: 'parcial', partial: 'parcial', parcialmente_recebida: 'parcial',
+  recebida: 'recebida', received: 'recebida', entregue: 'recebida',
+  delivered: 'recebida', concluida: 'recebida', completed: 'recebida',
+  cancelada: 'cancelada', cancelado: 'cancelada',
+  cancelled: 'cancelada', canceled: 'cancelada',
+};
+function mapearEstado(bruto, mapa, padrao) {
+  const chave = semAcento(bruto).replace(/[\s-]+/g, '_');
+  return mapa[chave] || padrao;
+}
+
+// order_headers da motos03-api -> linha de `pedidos` (fonte motos03).
+// Whitelist: telefone/e-mail/endereço/CPF da origem NÃO entram.
+function mapearPedidoMotos(bruto) {
+  const b = bruto || {};
+  const cliente = (b.cliente && typeof b.cliente === 'object') ? b.cliente
+    : (b.customer && typeof b.customer === 'object') ? b.customer : {};
+  const estadoOrigem = texto(pega(b, ['estado', 'status', 'state', 'situacao']));
+  return {
+    fonte: 'motos03',
+    origem_id: texto(pega(b, ['id', 'origem_id', 'order_id', 'numero', 'number', 'code'])),
+    canal: texto(pega(b, ['canal', 'channel', 'origem', 'source'])) || 'motos03',
+    estado: mapearEstado(estadoOrigem, MAPA_ESTADO_PEDIDO, 'novo'),
+    valor: numero(pega(b, ['valor', 'total', 'total_amount', 'amount', 'grand_total', 'preco_total']))
+      || ((numero(b.subtotal_items) || 0) + (numero(b.shipping_total) || 0)
+        + (numero(b.tax_total) || 0) - (numero(b.discount_price) || 0)),
+    comissao: numero(pega(b, ['comissao', 'commission'])) || 0,
+    dados: {
+      origem: 'motos03-api order_headers',
+      numero: texto(pega(b, ['numero', 'number', 'code', 'order_number'])) || null,
+      estado_origem: estadoOrigem || null,
+      cliente_nome: texto(pega(b, ['cliente_nome', 'customer_name', 'nome_cliente', 'recipient', 'nome', 'name'])
+        || pega(cliente, ['nome', 'name'])) || null,
+      cliente_origem_id: texto(pega(b, ['cliente_id', 'customer_id', 'cliente_origem_id'])
+        || pega(cliente, ['id'])) || null,
+      itens: mapearItens(b.itens || b.items || b.order_items),
+      criado_origem: texto(pega(b, ['criado_em', 'created_at', 'data', 'date'])) || null,
+      atualizado_origem: texto(pega(b, ['atualizado_em', 'updated_at'])) || null,
+    },
+  };
+}
+
+// purchase_orders da motos03-api -> linha de `compras` (fonte motos03).
+function mapearCompraMotos(bruto) {
+  const b = bruto || {};
+  const fornecedorObj = (b.fornecedor && typeof b.fornecedor === 'object') ? b.fornecedor
+    : (b.supplier && typeof b.supplier === 'object') ? b.supplier : {};
+  const estadoOrigem = texto(pega(b, ['estado', 'status', 'state', 'situacao']));
+  return {
+    fonte: 'motos03',
+    origem_id: texto(pega(b, ['id', 'origem_id', 'purchase_order_id', 'numero', 'number', 'code'])),
+    fornecedor: texto(pega(b, ['fornecedor_nome', 'supplier_name', 'fornecedor', 'supplier', 'nome'])
+      || pega(fornecedorObj, ['nome', 'name', 'razao_social'])),
+    estado: mapearEstado(estadoOrigem, MAPA_ESTADO_COMPRA, 'pedida'),
+    valor: numero(pega(b, ['valor', 'total', 'total_amount', 'amount', 'grand_total', 'custo_total'])) || 0,
+    prevista_em: texto(pega(b, ['prevista_em', 'expected_date', 'previsao_entrega',
+      'delivery_date', 'data_prevista', 'expected_delivery_date'])) || null,
+    recebida_em: texto(pega(b, ['recebida_em', 'received_at', 'data_recebimento'])) || null,
+    dados: {
+      origem: 'motos03-api purchase_orders',
+      numero: texto(pega(b, ['numero', 'number', 'code', 'order_number'])) || null,
+      estado_origem: estadoOrigem || null,
+      fornecedor_origem_id: texto(pega(b, ['fornecedor_id', 'supplier_id'])
+        || pega(fornecedorObj, ['id'])) || null,
+      itens: mapearItens(b.itens || b.items || b.purchase_items),
+      criado_origem: texto(pega(b, ['criado_em', 'created_at', 'data', 'date'])) || null,
+      atualizado_origem: texto(pega(b, ['atualizado_em', 'updated_at'])) || null,
+    },
+  };
+}
+
+// Etapa do funil de um contato, a partir das conversas e dos pedidos
+// ligados a ele. Aceita etapaFunil(contato, conversas, pedidos) ou
+// etapaFunil({ conversas, pedidos }); conversas/pedidos podem ser
+// listas (linhas) ou contagens (número). Regra:
+//   cliente = já tem pedido entregue
+//   pedido  = tem pedido aberto (novo/confirmado/enviado)
+//   contato = já conversou (conversa no Inbox), sem pedido
+//   novo    = só cadastro, sem conversa nem pedido
+// Pedido cancelado não promove ninguém.
+function etapaFunil(contato, conversas, pedidos) {
+  let conv = conversas, ped = pedidos;
+  if (contato && typeof contato === 'object' &&
+      (contato.conversas !== undefined || contato.pedidos !== undefined)) {
+    conv = contato.conversas; ped = contato.pedidos;
+  }
+  const listaPedidos = Array.isArray(ped) ? ped : [];
+  const totalPedidos = typeof ped === 'number' ? ped : listaPedidos.length;
+  const entregues = listaPedidos.filter((p) => p && p.estado === 'entregue').length;
+  const abertos = listaPedidos.filter((p) => p &&
+    ['novo', 'confirmado', 'enviado'].includes(p.estado)).length;
+  const totalConversas = typeof conv === 'number' ? conv
+    : (Array.isArray(conv) ? conv.length : 0);
+  if (entregues > 0) return 'cliente';
+  if (abertos > 0 || (totalPedidos > 0 && !listaPedidos.length)) return 'pedido';
+  if (totalConversas > 0) return 'contato';
+  return 'novo';
+}
+
+// ---------- módulo com rotas /api/dinka02/erp/* e /crm/funil ----------
+
+function criarErp(deps) {
+  const sql = deps && (deps.sql || deps.sqlNeon);
+  if (!sql) throw new Error('criarErp precisa de { sql } (sql(env, query, params))');
+
+  function json(status, corpo) {
+    return new Response(JSON.stringify(corpo), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' },
+    });
+  }
+  const erro = (status, msg) => Object.assign(new Error(msg), { status });
+  const inteiro = (v, padrao, min, max) => {
+    const n = parseInt(v, 10);
+    return Number.isNaN(n) ? padrao : Math.min(max, Math.max(min, n));
+  };
+
+  function exigirAdmin(req, env) {
+    if (!env.ADMIN_TOKEN) throw erro(503, 'ADMIN_TOKEN não configurado no servidor; ERP desligado');
+    const cab = req.headers.get('x-admin-token') ||
+      (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!cab || cab !== env.ADMIN_TOKEN) throw erro(401, 'Token Admin ausente ou inválido');
+  }
+
+  const SELECT_PEDIDO = `
+    select p.*, l.nome as loja_nome, c.nome as cliente_nome_cadastro,
+           pr.nome as produto_nome
+    from pedidos p
+    left join lojas l on l.id = p.loja_id
+    left join clientes c on c.id = p.cliente_id
+    left join produtos pr on pr.id = p.produto_id`;
+
+  async function listarPedidos(env, q) {
+    const condicoes = [], params = [];
+    const estado = texto(q.get('estado'));
+    if (estado) {
+      if (!ESTADOS_PEDIDO.includes(estado)) {
+        throw erro(400, 'Estado de pedido inválido: use ' + ESTADOS_PEDIDO.join(', '));
+      }
+      params.push(estado); condicoes.push('p.estado = $' + params.length);
+    }
+    if (q.get('fonte')) { params.push(q.get('fonte')); condicoes.push('p.fonte = $' + params.length); }
+    const busca = texto(q.get('busca'));
+    if (busca) {
+      params.push('%' + busca + '%');
+      condicoes.push(`(p.dados->>'cliente_nome' ilike $${params.length}
+        or p.dados->>'numero' ilike $${params.length}
+        or p.origem_id ilike $${params.length}
+        or p.canal ilike $${params.length}
+        or cast(p.id as text) = $${params.length + 1})`);
+      params.push(busca);
+    }
+    params.push(inteiro(q.get('limite'), 50, 1, 200),
+      inteiro(q.get('deslocamento'), 0, 0, 100000));
+    const rows = await sql(env,
+      SELECT_PEDIDO +
+      (condicoes.length ? ' where ' + condicoes.join(' and ') : '') +
+      ` order by p.criado_em desc, p.id desc
+        limit $${params.length - 1} offset $${params.length}`, params);
+    return json(200, { pedidos: rows, total: rows.length });
+  }
+
+  async function listarCompras(env, q) {
+    const condicoes = [], params = [];
+    const estado = texto(q.get('estado'));
+    if (estado) {
+      if (!ESTADOS_COMPRA.includes(estado)) {
+        throw erro(400, 'Estado de compra inválido: use ' + ESTADOS_COMPRA.join(', '));
+      }
+      params.push(estado); condicoes.push('estado = $' + params.length);
+    }
+    if (q.get('fonte')) { params.push(q.get('fonte')); condicoes.push('fonte = $' + params.length); }
+    const busca = texto(q.get('busca'));
+    if (busca) {
+      params.push('%' + busca + '%');
+      condicoes.push(`(fornecedor ilike $${params.length}
+        or dados->>'numero' ilike $${params.length}
+        or origem_id ilike $${params.length})`);
+    }
+    params.push(inteiro(q.get('limite'), 50, 1, 200),
+      inteiro(q.get('deslocamento'), 0, 0, 100000));
+    const rows = await sql(env,
+      `select * from compras
+       ${condicoes.length ? 'where ' + condicoes.join(' and ') : ''}
+       order by criado_em desc, id desc
+       limit $${params.length - 1} offset $${params.length}`, params);
+    return json(200, { compras: rows, total: rows.length });
+  }
+
+  async function listarEstoque(env, q) {
+    const limiteBaixo = inteiro(q.get('limite_baixo'),
+      LIMITE_ESTOQUE_BAIXO_PADRAO, 0, 100000);
+    const condicoes = ["dados->>'stock' ~ '^-?[0-9]+(\\.[0-9]+)?$'"], params = [];
+    if (q.get('incluir_inativos') !== '1') condicoes.push('ativo is not false');
+    const busca = texto(q.get('busca'));
+    if (busca) {
+      params.push('%' + busca + '%');
+      condicoes.push('(nome ilike $' + params.length +
+        ' or categoria ilike $' + params.length + ')');
+    }
+    if (q.get('fonte')) { params.push(q.get('fonte')); condicoes.push('fonte = $' + params.length); }
+    params.push(inteiro(q.get('limite'), 200, 1, 1000));
+    const rows = await sql(env,
+      `select id, nome, categoria, preco, fonte, origem_id, ativo,
+              (dados->>'stock')::numeric as estoque,
+              case when coalesce(dados->>'estoque_minimo', dados->>'min_stock')
+                        ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                   then coalesce(dados->>'estoque_minimo', dados->>'min_stock')::numeric
+              end as estoque_minimo
+       from produtos
+       where ${condicoes.join(' and ')}
+       order by (dados->>'stock')::numeric asc, nome
+       limit $${params.length}`, params);
+    const itens = rows.map((r) => {
+      const estoque = numero(r.estoque);
+      const minimo = numero(r.estoque_minimo);
+      const limite = minimo != null ? minimo : limiteBaixo;
+      return Object.assign({}, r, {
+        estoque, estoque_minimo: minimo,
+        alerta: estoque != null && estoque <= limite
+          ? (estoque <= 0 ? 'sem_estoque' : 'estoque_baixo') : null,
+      });
+    });
+    const alertas = itens.filter((i) => i.alerta);
+    return json(200, { itens, total: itens.length,
+      limite_baixo: limiteBaixo, alertas: alertas.length,
+      sem_estoque: itens.filter((i) => i.alerta === 'sem_estoque').length,
+      estoque_baixo: itens.filter((i) => i.alerta === 'estoque_baixo').length });
+  }
+
+  async function resumo(env, q) {
+    const limiteBaixo = inteiro(q.get('limite_baixo'),
+      LIMITE_ESTOQUE_BAIXO_PADRAO, 0, 100000);
+    const [pedidos, compras, estoque] = await Promise.all([
+      sql(env, `select estado, count(*)::int as total,
+                  coalesce(sum(valor),0) as valor,
+                  coalesce(sum(comissao),0) as comissao
+                from pedidos group by estado order by estado`, []),
+      sql(env, `select estado, count(*)::int as total,
+                  coalesce(sum(valor),0) as valor
+                from compras group by estado order by estado`, []),
+      sql(env, `select count(*)::int as com_estoque,
+                  count(*) filter (where (dados->>'stock')::numeric <= $1)::int as estoque_baixo,
+                  count(*) filter (where (dados->>'stock')::numeric <= 0)::int as sem_estoque
+                from produtos
+                where ativo is not false
+                  and dados->>'stock' ~ '^-?[0-9]+(\\.[0-9]+)?$'`,
+        [limiteBaixo]),
+    ]);
+    const soma = (rows, campo, excluir) => rows
+      .filter((r) => !(excluir || []).includes(r.estado))
+      .reduce((s, r) => s + (numero(r[campo]) || 0), 0);
+    return json(200, {
+      pedidos_por_estado: pedidos,
+      compras_por_estado: compras,
+      totais: {
+        pedidos: soma(pedidos, 'total'),
+        pedidos_abertos: pedidos
+          .filter((r) => ['novo', 'confirmado', 'enviado'].includes(r.estado))
+          .reduce((s, r) => s + (numero(r.total) || 0), 0),
+        valor_pedidos: soma(pedidos, 'valor', ['cancelado']),
+        comissao_pedidos: soma(pedidos, 'comissao', ['cancelado']),
+        compras: soma(compras, 'total'),
+        valor_compras: soma(compras, 'valor', ['cancelada']),
+      },
+      estoque: Object.assign({ limite_baixo: limiteBaixo }, estoque[0] || {}),
+    });
+  }
+
+  // Funil: contato do Inbox + conversas + pedidos ligados (por
+  // dados.contato_id ou dados.cliente_origem_id = id na origem).
+  async function funil(env) {
+    const [contatos, conversas, pedidos] = await Promise.all([
+      sql(env, `select id, nome, canal, origem, identificador_externo, criado_em
+                from inbox_contatos order by id`, []),
+      sql(env, `select contato_id, estado, ultima_mensagem_em
+                from inbox_conversas`, []),
+      sql(env, `select estado, valor, dados from pedidos`, []),
+    ]);
+    const convPorContato = {}, pedPorContato = {};
+    for (const c of conversas) {
+      (convPorContato[c.contato_id] = convPorContato[c.contato_id] || []).push(c);
+    }
+    const contatoPorOrigem = {};
+    for (const c of contatos) {
+      const ext = texto(c.identificador_externo);
+      if (ext) {
+        contatoPorOrigem[ext] = c.id;
+        contatoPorOrigem[ext.replace(/^motos:/, '')] = c.id;
+      }
+    }
+    for (const p of pedidos) {
+      const d = p.dados || {};
+      const contatoId = d.contato_id != null ? Number(d.contato_id)
+        : (d.cliente_origem_id != null
+            ? contatoPorOrigem[texto(d.cliente_origem_id)] : null);
+      if (contatoId != null && !Number.isNaN(contatoId)) {
+        (pedPorContato[contatoId] = pedPorContato[contatoId] || []).push(p);
+      }
+    }
+    const etapas = { novo: [], contato: [], pedido: [], cliente: [] };
+    for (const c of contatos) {
+      const conv = convPorContato[c.id] || [];
+      const ped = pedPorContato[c.id] || [];
+      const etapa = etapaFunil(c, conv, ped);
+      etapas[etapa].push({
+        id: c.id, nome: c.nome || '', canal: c.canal, origem: c.origem || '',
+        conversas: conv.length,
+        pedidos: ped.length,
+        pedidos_entregues: ped.filter((p) => p.estado === 'entregue').length,
+        valor_pedidos: ped.filter((p) => p.estado !== 'cancelado')
+          .reduce((s, p) => s + (numero(p.valor) || 0), 0),
+        ultima_mensagem_em: conv.reduce((maior, x) =>
+          (x.ultima_mensagem_em && (!maior || x.ultima_mensagem_em > maior)
+            ? x.ultima_mensagem_em : maior), null),
+        criado_em: c.criado_em || null,
+      });
+    }
+    const contagens = {};
+    for (const e of ETAPAS_FUNIL) contagens[e] = etapas[e].length;
+    return json(200, { etapas, contagens, total_contatos: contatos.length });
+  }
+
+  // Contato da Motos: só nome + id da origem no Inbox (canal motos).
+  // Telefone/e-mail da origem não são copiados aqui — quem cadastra
+  // contato completo é a importação do Inbox, com aprovação dele.
+  async function upsertContatoMotos(env, bruto) {
+    const b = bruto || {};
+    const origemId = texto(pega(b, ['id', 'origem_id', 'cliente_id', 'customer_id']));
+    const nome = texto(pega(b, ['nome', 'name', 'cliente_nome', 'customer_name']));
+    if (!origemId) return null;
+    const identificador = 'motos:' + origemId;
+    const existentes = await sql(env,
+      `select id, nome from inbox_contatos
+       where canal = 'motos' and identificador_externo = $1 limit 1`,
+      [identificador]);
+    if (existentes.length) {
+      if (nome && !existentes[0].nome) {
+        await sql(env,
+          `update inbox_contatos set nome = $2, atualizado_em = now()
+           where id = $1 returning id`, [existentes[0].id, nome]);
+      }
+      return { id: existentes[0].id, origem_id: origemId, novo: false };
+    }
+    const rows = await sql(env,
+      `insert into inbox_contatos
+         (nome, canal, identificador_externo, origem, dados)
+       values ($1,'motos',$2,'motos',$3::jsonb) returning id`,
+      [nome, identificador,
+       JSON.stringify({ origem: 'motos03-api clientes', cliente_origem_id: origemId })]);
+    return { id: rows[0] && rows[0].id, origem_id: origemId, novo: true };
+  }
+
+  async function gravarSincronizacao(env, listas) {
+    await sql(env, SQL_ERP, []);
+    const lojas = await sql(env,
+      "select id from lojas where nome = 'Motos03' limit 1", []);
+    const lojaId = lojas[0] ? lojas[0].id : null;
+    const resultado = {
+      pedidos: { recebidos: listas.pedidos.length, gravados: 0, ignorados: 0 },
+      compras: { recebidos: listas.compras.length, gravados: 0, ignorados: 0 },
+      contatos: { recebidos: listas.contatos.length, gravados: 0, novos: 0, ignorados: 0 },
+    };
+    const contatoPorOrigem = {};
+    for (const bruto of listas.contatos) {
+      const c = await upsertContatoMotos(env, bruto);
+      if (!c || c.id == null) { resultado.contatos.ignorados++; continue; }
+      contatoPorOrigem[c.origem_id] = c.id;
+      resultado.contatos.gravados++;
+      if (c.novo) resultado.contatos.novos++;
+    }
+    for (const bruto of listas.pedidos) {
+      const p = mapearPedidoMotos(bruto);
+      if (!p.origem_id) { resultado.pedidos.ignorados++; continue; }
+      if (p.dados.cliente_origem_id &&
+          contatoPorOrigem[p.dados.cliente_origem_id] != null) {
+        p.dados.contato_id = contatoPorOrigem[p.dados.cliente_origem_id];
+      }
+      await sql(env,
+        `insert into pedidos
+           (loja_id, canal, valor, comissao, estado, fonte, origem_id, dados, sincronizado_em)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,now())
+         on conflict (fonte, origem_id) where origem_id is not null do update set
+           loja_id = coalesce(excluded.loja_id, pedidos.loja_id),
+           canal = excluded.canal, valor = excluded.valor,
+           comissao = excluded.comissao, estado = excluded.estado,
+           dados = coalesce(pedidos.dados,'{}'::jsonb) || excluded.dados,
+           sincronizado_em = now(), atualizado_em = now()
+         returning id`,
+        [lojaId, p.canal, p.valor, p.comissao, p.estado, p.fonte,
+         p.origem_id, JSON.stringify(p.dados)]);
+      resultado.pedidos.gravados++;
+    }
+    for (const bruto of listas.compras) {
+      const c = mapearCompraMotos(bruto);
+      if (!c.origem_id) { resultado.compras.ignorados++; continue; }
+      await sql(env,
+        `insert into compras
+           (fonte, origem_id, fornecedor, estado, valor, prevista_em, recebida_em, dados, sincronizado_em)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,now())
+         on conflict (fonte, origem_id) do update set
+           fornecedor = excluded.fornecedor, estado = excluded.estado,
+           valor = excluded.valor, prevista_em = excluded.prevista_em,
+           recebida_em = excluded.recebida_em,
+           dados = coalesce(compras.dados,'{}'::jsonb) || excluded.dados,
+           sincronizado_em = now(), atualizado_em = now()
+         returning id`,
+        [c.fonte, c.origem_id, c.fornecedor, c.estado, c.valor,
+         c.prevista_em, c.recebida_em, JSON.stringify(c.dados)]);
+      resultado.compras.gravados++;
+    }
+    return resultado;
+  }
+
+  async function buscarListaMotos(env, tabela) {
+    const url = URL_MOTOS03 + '/api/dados/' + tabela;
+    const r = await env.API_MOTOS03.fetch(url, {
+      headers: { 'x-admin-token': env.MOTOS_ADMIN_TOKEN,
+        Authorization: 'Bearer ' + env.MOTOS_ADMIN_TOKEN },
+    });
+    if (!r || !r.ok) {
+      throw erro(502, 'motos03-api respondeu ' + (r ? r.status : 'sem resposta') +
+        ' em ' + url + ' (confira MOTOS_ADMIN_TOKEN e a rota ' + tabela + ')');
+    }
+    let dados;
+    try { dados = typeof r.text === 'function' ? JSON.parse(await r.text()) : await r.json(); }
+    catch { throw erro(502, 'motos03-api devolveu conteúdo não-JSON em ' + url); }
+    if (Array.isArray(dados)) return dados;
+    for (const k of ['dados', 'items', tabela]) {
+      if (dados && Array.isArray(dados[k])) return dados[k];
+    }
+    throw erro(502, 'Resposta inesperada (não é lista) de ' + url);
+  }
+
+  async function sincronizarMotos(req, env) {
+    const bruto = await req.text().catch(() => '');
+    let corpo = {};
+    if (texto(bruto)) {
+      try { corpo = JSON.parse(bruto); }
+      catch { throw erro(400, 'Corpo da sincronização não é JSON válido'); }
+    }
+    const listasCorpo = {
+      pedidos: corpo.pedidos || corpo.order_headers,
+      compras: corpo.compras || corpo.purchase_orders,
+      contatos: corpo.contatos || corpo.clientes || corpo.customers,
+    };
+    const temCorpo = Object.values(listasCorpo).some(Array.isArray);
+    if (temCorpo) {
+      const listas = {
+        pedidos: Array.isArray(listasCorpo.pedidos) ? listasCorpo.pedidos : [],
+        compras: Array.isArray(listasCorpo.compras) ? listasCorpo.compras : [],
+        contatos: Array.isArray(listasCorpo.contatos) ? listasCorpo.contatos : [],
+      };
+      const resultado = await gravarSincronizacao(env, listas);
+      return json(200, Object.assign({ ok: true, modo: 'corpo' }, resultado));
+    }
+    const faltando = [];
+    if (!env.MOTOS_ADMIN_TOKEN) {
+      faltando.push('env.MOTOS_ADMIN_TOKEN (secret do Worker com o token Admin da motos03-api)');
+    }
+    if (!env.API_MOTOS03 || typeof env.API_MOTOS03.fetch !== 'function') {
+      faltando.push('env.API_MOTOS03 (service binding para a motos03-api)');
+    }
+    if (faltando.length) {
+      throw erro(422, 'Sem corpo com { pedidos, compras, contatos }, a sincronização ' +
+        'busca direto na motos03-api, mas falta: ' + faltando.join(' e ') +
+        '. Configure o que falta ou envie as listas já buscadas no corpo.');
+    }
+    const [pedidos, compras] = await Promise.all([
+      buscarListaMotos(env, 'order_headers'),
+      buscarListaMotos(env, 'purchase_orders'),
+    ]);
+    const resultado = await gravarSincronizacao(env,
+      { pedidos, compras, contatos: [] });
+    return json(200, Object.assign({ ok: true, modo: 'binding' }, resultado));
+  }
+
+  async function tratar(req, env) {
+    const url = new URL(req.url);
+    const caminho = url.pathname.replace(/\/+$/, '') || '/';
+    const ehErp = caminho === '/api/dinka02/erp' ||
+      caminho.startsWith('/api/dinka02/erp/');
+    const ehFunil = caminho === '/api/dinka02/crm/funil';
+    if (!ehErp && !ehFunil) return null;
+    try {
+      if (req.method === 'OPTIONS') return json(204, {});
+      exigirAdmin(req, env);
+      const q = url.searchParams;
+      if (ehFunil) {
+        if (req.method !== 'GET') throw erro(405, 'Funil é só leitura (GET)');
+        return await funil(env);
+      }
+      if (caminho === '/api/dinka02/erp' && req.method === 'GET') {
+        return json(200, { ok: true, servico: 'dinka02-erp',
+          rotas: ['pedidos', 'pedidos/:id', 'estoque', 'compras', 'resumo',
+            'sincronizar-motos'] });
+      }
+      if (caminho === '/api/dinka02/erp/pedidos' && req.method === 'GET') {
+        return await listarPedidos(env, q);
+      }
+      const mPedido = caminho.match(/^\/api\/dinka02\/erp\/pedidos\/(\d+)$/);
+      if (mPedido && req.method === 'GET') {
+        const rows = await sql(env, SELECT_PEDIDO + ' where p.id = $1',
+          [parseInt(mPedido[1], 10)]);
+        if (!rows.length) throw erro(404, 'Pedido não encontrado: ' + mPedido[1]);
+        return json(200, { pedido: rows[0] });
+      }
+      if (caminho === '/api/dinka02/erp/estoque' && req.method === 'GET') {
+        return await listarEstoque(env, q);
+      }
+      if (caminho === '/api/dinka02/erp/compras' && req.method === 'GET') {
+        return await listarCompras(env, q);
+      }
+      if (caminho === '/api/dinka02/erp/resumo' && req.method === 'GET') {
+        return await resumo(env, q);
+      }
+      if (caminho === '/api/dinka02/erp/sincronizar-motos' && req.method === 'POST') {
+        return await sincronizarMotos(req, env);
+      }
+      return json(404, { erro: 'Rota do ERP não encontrada: ' + caminho });
+    } catch (e) {
+      return json(e.status || 500, { erro: e.message || 'Erro interno' });
+    }
+  }
+
+  return { tratar };
+}
+
+
+return { criarErp };
+})();
 const __dinka02 = (() => {
 // Dinka02 — configuração e rotas próprias sobre o framework-renato.
 // Objeto chama a API pelos próprios métodos: cada tela (Lojas, CRM, ERP,
@@ -2179,10 +3687,10 @@ const __dinka02 = (() => {
 
 const CONFIG = {
   servico: 'dinka02-api',
-  versao: '0.3.0',
+  versao: '0.4.1',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
-    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias'],
+    'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas'],
   publicas: ['lojas', 'canais', 'produtos', 'categorias'],
 };
 
@@ -2378,15 +3886,19 @@ function criarDinka02(deps) {
 
 return { criarDinka02, CONFIG };
 })();
-const __config = {"servico":"dinka02-api","versao":"0.3.0","tabelas":["lojas","canais","produtos","publicacoes","publicacao_canais","clientes","interacoes","pedidos","contas","estoque","contencao_registros","sincronizacoes","categorias"],"publicas":["lojas","canais","produtos","categorias"]};
-const __pagina = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Dinka02 — orquestração de lojas, marketplaces e publicações</title>\n<style>\n  :root{--fundo:#0f1420;--painel:#182032;--painel2:#1f2a44;--texto:#eef2f8;--suave:#9fb0c9;\n    --linha:#2b3a5c;--destaque:#ffb020;--ok:#37c978;--erro:#ff6b6b;--info:#4da3ff}\n  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;\n    background:var(--fundo);color:var(--texto)}\n  header{display:flex;gap:12px;align-items:center;padding:14px 20px;background:var(--painel);\n    border-bottom:1px solid var(--linha);flex-wrap:wrap}\n  header h1{font-size:20px;margin:0} header .sub{color:var(--suave);font-size:13px}\n  .selo{background:var(--destaque);color:#1a1200;border-radius:999px;padding:2px 10px;\n    font-size:12px;font-weight:700}\n  .selo.demo{background:var(--info);color:#04182e}\n  main{display:flex;min-height:calc(100vh - 60px)}\n  nav{width:220px;background:var(--painel);border-right:1px solid var(--linha);padding:12px}\n  nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);\n    padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}\n  nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}\n  section{flex:1;padding:20px;max-width:1180px}\n  h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}\n  .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}\n  .cartao{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px}\n  .cartao .num{font-size:30px;font-weight:800;color:var(--destaque)}\n  .cartao .rot{color:var(--suave);font-size:13px}\n  table{width:100%;border-collapse:collapse;background:var(--painel);border-radius:12px;overflow:hidden}\n  th,td{padding:10px 12px;border-bottom:1px solid var(--linha);text-align:left;font-size:14px;vertical-align:top}\n  th{color:var(--suave);font-size:12px;text-transform:uppercase;letter-spacing:.04em}\n  .estado{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}\n  .e-ok{background:#123d26;color:var(--ok)} .e-espera{background:#3d2f08;color:var(--destaque)}\n  .e-erro{background:#3d1414;color:var(--erro)} .e-neutro{background:var(--painel2);color:var(--suave)}\n  form.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;\n    background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin-bottom:16px}\n  label{font-size:13px;color:var(--suave);display:block}\n  input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;\n    border:1px solid var(--linha);background:var(--fundo);color:var(--texto);font-size:14px}\n  textarea{min-height:84px} .largo{grid-column:1/-1}\n  button.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;\n    padding:10px 16px;font-weight:700;cursor:pointer}\n  button.secundario{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);\n    border-radius:8px;padding:8px 12px;cursor:pointer}\n  .trava{background:#2a2105;border:1px solid var(--destaque);border-radius:12px;padding:14px 16px;margin:14px 0}\n  .pacote{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:14px;margin:10px 0}\n  .pacote pre{white-space:pre-wrap;font-family:inherit;margin:8px 0}\n  .aviso{color:var(--destaque);font-size:13px}\n  #mensagem{position:fixed;right:16px;bottom:16px;max-width:520px;border-radius:12px;\n    padding:14px 16px;display:none;z-index:9}\n  #mensagem.ok{background:#123d26;color:#d8ffe9;display:block}\n  #mensagem.erro{background:#3d1414;color:#ffe1e1;display:block}\n  #mensagem .texto{user-select:all;white-space:pre-wrap}\n  .chave{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin:12px 0}\n  .chave .linha{display:flex;gap:10px} .chave input{flex:1}\n  small{color:var(--suave)} a{color:var(--info)}\n  @media(max-width:760px){main{flex-direction:column}nav{width:auto;display:flex;flex-wrap:wrap}\n    nav button{width:auto}}\n</style>\n</head>\n<body>\n<header>\n  <h1>Dinka02</h1>\n  <span class=\"sub\">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>\n  <span class=\"selo\" id=\"selo-versao\">v0.3.0</span>\n  <span class=\"selo demo\" id=\"selo-modo\" hidden>demonstração local — nada gravado, nada postado</span>\n</header>\n<main>\n  <nav id=\"menu\"></nav>\n  <section id=\"tela\"></section>\n</main>\n<div id=\"mensagem\" role=\"status\"></div>\n\n<script>\n'use strict';\n// ===== Mensagens no padrão Renato: erro fica fixo e copiável; sucesso some em 6s.\nconst Mensagem = {\n  mostrar(texto, ok) {\n    const caixa = document.getElementById('mensagem');\n    caixa.className = ok ? 'ok' : 'erro';\n    caixa.innerHTML = '<div class=\"texto\"></div>' +\n      (ok ? '' : '<div style=\"margin-top:8px\"><button class=\"secundario\" id=\"msg-copiar\">Copiar</button> ' +\n        '<button class=\"secundario\" id=\"msg-fechar\">Fechar</button></div>');\n    caixa.querySelector('.texto').textContent = texto;\n    if (ok) setTimeout(() => { caixa.className = ''; caixa.style.display = 'none'; }, 6000);\n    else {\n      caixa.style.display = 'block';\n      document.getElementById('msg-fechar').onclick = () => { caixa.style.display = 'none'; };\n      document.getElementById('msg-copiar').onclick = () => navigator.clipboard.writeText(texto);\n    }\n  },\n  ok: (t) => Mensagem.mostrar(t, true),\n  erro: (t) => Mensagem.mostrar(t, false),\n};\n\n// ===== Transporte: cada objeto chama a API pelos próprios métodos.\nconst Transporte = {\n  token: () => sessionStorage.getItem('dinka02_admin_token') || '',\n  async chamar(caminho, opcoes) {\n    const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {\n      headers: Object.assign({ 'Content-Type': 'application/json' },\n        Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},\n        (opcoes && opcoes.headers) || {}),\n    }));\n    const dados = await r.json().catch(() => ({}));\n    if (!r.ok) throw new Error(dados.erro || ('HTTP ' + r.status));\n    return dados;\n  },\n  listar: (tabela) => Transporte.chamar('/api/dados/' + tabela + '?limite=500'),\n  inserir: (tabela, dados) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'insert', dados }) }),\n  atualizar: (tabela, dados, match) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'update', dados, match }) }),\n};\n\n// ===== Dados de demonstração (mesmos fatos do db/seed.sql) usados só\n// enquanto o banco Neon do Dinka02 não existe. Marcados na tela.\nconst DEMO = {\n  lojas: [\n    { id: 1, nome: 'Motos03', tipo: 'loja_propria', url: 'https://e-motos.net.br', plataforma: 'github-pages', estado: 'ativa', observacao: 'Loja principal; produtos promovidos pelo Dinka02.' },\n    { id: 2, nome: 'Kaiross01', tipo: 'loja_propria', url: 'https://kaiross01.linkportal.workers.dev', plataforma: 'cloudflare', estado: 'ativa', observacao: 'Loja própria Pix (Asaas); checkout reserva da contenção.' },\n    { id: 3, nome: 'Logzz02', tipo: 'afiliado', url: 'https://linkportal.github.io/logzz/', plataforma: 'logzz', estado: 'ativa', observacao: 'Venda afiliada paga na entrega, sem aparecer.' },\n    { id: 4, nome: 'InvistaTop01', tipo: 'vitrine', url: 'https://invista.top', plataforma: 'wix', estado: 'ativa', observacao: 'Vitrine de imóveis no Wix.' },\n  ],\n  canais: [\n    ['Casa Prática — Facebook','facebook','redes_sociais','principal','a_criar','Conta/Página nova com dados reais do Renato; 1º post apresentação sem link.'],\n    ['Casa Prática — Instagram','instagram','redes_sociais','principal','a_criar','Mesmo nome Casa Prática; aquecer antes de vender.'],\n    ['Casa Prática — TikTok','tiktok','redes_sociais','principal','a_criar','Vídeo só com as mãos (sem aparecer).'],\n    ['Casa Prática — YouTube','youtube','redes_sociais','reserva','a_criar','Vídeos de uso dos produtos, sem aparecer.'],\n    ['Casa Prática — WhatsApp','whatsapp','redes_sociais','principal','a_criar','Número da loja: decisão aberta (eSIM/chip x virtual).'],\n    ['Casa Prática — E-mail','email','redes_sociais','reserva','a_criar','E-mail da loja separado do pessoal.'],\n    ['Logzz','marketplace','marketplaces','principal','vinculado','Afiliado ativo. Cookie 0 dia: reenviar link no mesmo dia.'],\n    ['Mercado Livre','marketplace','marketplaces','principal','a_vincular','Vincular quando for vender por lá.'],\n    ['Shopee','marketplace','marketplaces','reserva','a_vincular','Sem CNPJ de loja; só com estoque próprio pequeno.'],\n    ['Amazon','marketplace','marketplaces','reserva','a_vincular','A vincular quando fizer sentido.'],\n    ['invista.top (Wix)','site','sites','principal','vinculado','Vitrine Wix do InvistaTop01.'],\n    ['Site Wix 2','site','sites','principal','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 3','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 4','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n  ].map((c, i) => ({ id: i + 1, nome: c[0], tipo: c[1], grupo: c[2], papel: c[3], estado: c[4], observacao: c[5] })),\n  produtos: [\n    { id: 1, nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99, comissao: 56.00,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memgnygdg/oxnro-1-unidade',\n      condicao: 'frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 2, nome: 'Progressiva Vegetal Creme', categoria: 'beleza', fonte: 'logzz', ativo: true },\n    { id: 3, nome: 'Volt R1 (Motos03)', categoria: 'moto elétrica', link_checkout: 'https://e-motos.net.br', fonte: 'motos03', ativo: true },\n  ],\n  publicacoes: [\n    { id: 1, titulo: 'Casa Prática chegou',\n      texto: 'Oi! A Casa Prática é a nossa lojinha de utilidades para o dia a dia: produtos práticos, preço claro e pagamento na entrega quando disponível. Fica por aqui que vem coisa boa.',\n      categoria: 'casa utilidades', estado: 'aguardando_aprovacao', canal_ids: [1, 2] },\n  ],\n  publicacao_canais: [],\n  clientes: [], interacoes: [], pedidos: [], contas: [], estoque: [], contencao_registros: [],\n};\nlet MODO_DEMO = false;\nconst CACHE = {};\n\nasync function carregar(tabela) {\n  try {\n    const linhas = await Transporte.listar(tabela);\n    CACHE[tabela] = Array.isArray(linhas) ? linhas : [];\n    return CACHE[tabela];\n  } catch (e) {\n    MODO_DEMO = true;\n    document.getElementById('selo-modo').hidden = false;\n    CACHE[tabela] = CACHE[tabela] || structuredClone(DEMO[tabela] || []);\n    return CACHE[tabela];\n  }\n}\nasync function gravar(tabela, dados) {\n  if (MODO_DEMO) {\n    dados.id = (CACHE[tabela].length + 1);\n    CACHE[tabela].push(dados);\n    Mensagem.ok('Guardado só nesta demonstração local. Com o banco Dinka02 criado, grava de verdade.');\n    return dados;\n  }\n  const r = await Transporte.inserir(tabela, dados);\n  Mensagem.ok('Salvo.');\n  return Array.isArray(r) ? r[0] : r;\n}\n\n// ===== Objetos: cada um chama a API pelos próprios métodos (padrão VFP).\nconst ObjetoLojas = { listar: () => carregar('lojas'), salvar: (d) => gravar('lojas', d) };\nconst ObjetoCanais = {\n  listar: () => carregar('canais'),\n  porGrupo: async (g) => (await carregar('canais')).filter((c) => c.grupo === g),\n  salvar: (d) => gravar('canais', d),\n};\nconst ObjetoProdutos = { listar: () => carregar('produtos'), salvar: (d) => gravar('produtos', d) };\nconst ObjetoCrm = {\n  clientes: () => carregar('clientes'), salvarCliente: (d) => gravar('clientes', d),\n  interacoes: () => carregar('interacoes'),\n};\nconst ObjetoErp = {\n  pedidos: () => carregar('pedidos'), contas: () => carregar('contas'),\n  estoque: () => carregar('estoque'), salvarConta: (d) => gravar('contas', d),\n};\nconst ObjetoPublicacoes = {\n  listar: () => carregar('publicacoes'),\n  fila: () => carregar('publicacao_canais'),\n  salvar: (d) => gravar('publicacoes', d),\n  async preparar(publicacao, canais) {\n    if (!MODO_DEMO) {\n      try {\n        return await Transporte.chamar('/api/publicacoes/preparar',\n          { method: 'POST', body: JSON.stringify({ publicacao, canais }) });\n      } catch (e) { /* cai para a prévia local abaixo */ }\n    }\n    return { pacotes: canais.map((c) => adaptarLocal(publicacao, c)),\n             problemas_contencao: validarLocal(publicacao, canais) };\n  },\n  async acao(id, acao, corpo) {\n    if (MODO_DEMO) throw new Error('Demonstração local: aprovar/agendar grava só com o banco Dinka02 criado e token Admin.');\n    return Transporte.chamar('/api/publicacoes/' + id + '/' + acao,\n      { method: 'POST', body: JSON.stringify(corpo || {}) });\n  },\n};\n\n// Prévia local da adaptação (espelho de api/orquestrador.cjs).\nconst REGRAS = { facebook:[2000,true,3], instagram:[2200,false,10], tiktok:[2200,false,8],\n  youtube:[5000,true,5], whatsapp:[1000,true,0], email:[5000,true,0],\n  marketplace:[2000,false,0], site:[8000,true,0] };\nfunction adaptarLocal(pub, canal) {\n  const [limite, aceitaLink, maxTags] = REGRAS[canal.tipo] || REGRAS.site;\n  const avisos = [];\n  let texto = String(pub.texto || '').trim();\n  if (pub.preco_checkout != null && pub.preco_checkout !== '') {\n    const preco = 'R$ ' + Number(pub.preco_checkout).toFixed(2).replace('.', ',');\n    if (!texto.includes(preco)) texto += '\\nPreço no checkout: ' + preco +\n      (pub.condicao ? ' — ' + pub.condicao : '');\n  }\n  const aquecendo = ['a_criar', 'aquecendo'].includes(canal.estado);\n  if (pub.link_checkout && aceitaLink && !aquecendo) texto += '\\n' + pub.link_checkout;\n  if (pub.link_checkout && aquecendo) avisos.push('Contenção: canal ' + canal.estado + ' — link de venda retirado.');\n  if (pub.link_checkout && !aceitaLink && canal.tipo !== 'marketplace') {\n    avisos.push('Sem link clicável neste canal: usar \"link na bio\".'); texto += '\\nLink na bio.';\n  }\n  const tags = String(pub.categoria || '').split(/\\s+/).filter((h) => h.length > 2)\n    .slice(0, maxTags).map((h) => '#' + h.toLowerCase());\n  if (tags.length) texto += '\\n' + tags.join(' ');\n  return { canal_nome: canal.nome, canal_tipo: canal.tipo, titulo: pub.titulo,\n    texto: texto.slice(0, limite), estado: 'preparada_sem_postar', avisos };\n}\nfunction validarLocal(pub, canais) {\n  const problemas = [];\n  const texto = (pub.titulo + ' ' + pub.texto).toLowerCase();\n  for (const p of ['emagreça','cura ','milagre','renda garantida','fique rico'])\n    if (texto.includes(p)) problemas.push('Promessa proibida (\"' + p.trim() + '\"): reescreva.');\n  for (const c of canais) {\n    if (c.estado === 'bloqueado') problemas.push('Canal ' + c.nome + ' bloqueado: recorrer e corrigir a causa.');\n    if (c.estado === 'a_criar') problemas.push('Canal ' + c.nome + ' ainda não criado (dados do Renato, clique dele). Pacote fica só preparado.');\n  }\n  return problemas;\n}\n</script>\n<script>\n// ===== Telas\nconst esc = (v) => String(v == null ? '' : v).replace(/[&<>\"']/g,\n  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst moeda = (v) => v == null || v === '' ? '—' :\n  'R$ ' + Number(v).toFixed(2).replace('.', ',');\nfunction seloEstado(estado) {\n  const classe = ['ativa','vinculado','publicada','aprovada','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'\n    : ['aguardando_aprovacao','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'\n    : ['bloqueado','erro','cancelada','limitado'].includes(estado) ? 'e-erro' : 'e-neutro';\n  return '<span class=\"estado ' + classe + '\">' + esc(String(estado || '').replace(/_/g, ' ')) + '</span>';\n}\nfunction tabela(colunas, linhas) {\n  if (!linhas.length) return '<p class=\"explica\">Nada cadastrado ainda.</p>';\n  return '<table><tr>' + colunas.map((c) => '<th>' + esc(c[0]) + '</th>').join('') + '</tr>' +\n    linhas.map((l) => '<tr>' + colunas.map((c) => '<td>' + c[1](l) + '</td>').join('') + '</tr>').join('') +\n    '</table>';\n}\nconst tela = () => document.getElementById('tela');\nfunction cabecalho(titulo, explica) {\n  return '<h2>' + esc(titulo) + '</h2><p class=\"explica\">' + esc(explica) + '</p>';\n}\nfunction ligarFormulario(id, aoEnviar) {\n  document.getElementById(id).onsubmit = async (ev) => {\n    ev.preventDefault();\n    const dados = Object.fromEntries(new FormData(ev.target).entries());\n    try { await aoEnviar(dados); } catch (e) { Mensagem.erro(e.message); }\n  };\n}\n\nconst TELAS = {\n  async dashboard() {\n    const [lojas, canais, produtos, pubs] = await Promise.all([\n      ObjetoLojas.listar(), ObjetoCanais.listar(), ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);\n    const aguardando = pubs.filter((p) => p.estado === 'aguardando_aprovacao').length;\n    const vinculados = canais.filter((c) => c.estado === 'vinculado').length;\n    tela().innerHTML = cabecalho('Dashboard',\n      'Suas lojas, canais e publicações num lugar só. O Dinka02 orquestra: ' +\n      'promove os produtos das suas lojas, prepara a publicação uma vez e adapta para cada canal.') +\n      '<div class=\"trava\"><strong>Trava de segurança:</strong> nada é postado sem a sua aprovação. ' +\n      'Mesmo aprovado, o sistema só prepara o pacote de cada canal — postar exige canal vinculado e aprovação por canal.</div>' +\n      '<div class=\"cartoes\">' +\n      [['Lojas orquestradas', lojas.length], ['Canais cadastrados', canais.length],\n       ['Canais vinculados', vinculados], ['Produtos ativos', produtos.filter((p) => p.ativo).length],\n       ['Publicações aguardando aprovação', aguardando],\n       ['Redes Casa Prática a criar', canais.filter((c) => c.estado === 'a_criar').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') +\n      '</div><h3>Próximos passos</h3><ol>' +\n      '<li>Criar o banco Neon próprio do Dinka02 e preencher Configurações A–F (Admin).</li>' +\n      '<li>Criar as contas Casa Prática com seus dados (clique seu) e aquecer sem link de venda.</li>' +\n      '<li>Aprovar a publicação teste já preparada no Orquestrador.</li>' +\n      '<li>Cadastrar os endereços reais dos sites Wix 2, 3 e 4 em Canais.</li></ol>';\n  },\n\n  async lojas() {\n    const lojas = await ObjetoLojas.listar();\n    tela().innerHTML = cabecalho('Lojas',\n      'As lojas que o Dinka02 orquestra. A loja própria fica no centro; fontes de produto são substituíveis.') +\n      tabela([['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>'],\n        ['Tipo', (l) => esc(l.tipo)], ['Endereço', (l) => l.url ? '<a href=\"' + esc(l.url) + '\" target=\"_blank\" rel=\"noopener\">' + esc(l.url) + '</a>' : '—'],\n        ['Plataforma', (l) => esc(l.plataforma)], ['Estado', (l) => seloEstado(l.estado)],\n        ['Observação', (l) => esc(l.observacao)]], lojas) +\n      '<h3>Cadastrar loja</h3><form class=\"grade\" id=\"f-loja\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>loja_propria</option><option>afiliado</option><option>vitrine</option></select></label>' +\n      '<label>Endereço<input name=\"url\" placeholder=\"https://\"></label>' +\n      '<label>Plataforma<input name=\"plataforma\"></label>' +\n      '<div><button class=\"acao\">Salvar loja</button></div></form>';\n    ligarFormulario('f-loja', async (d) => { await ObjetoLojas.salvar(d); TELAS.lojas(); });\n  },\n\n  async marketplaces() {\n    const canais = await ObjetoCanais.porGrupo('marketplaces');\n    tela().innerHTML = cabecalho('Marketplaces',\n      'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +\n      tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Adaptador', (c) => esc(c.adaptador || '—')],\n        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],\n        ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],\n        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +\n      '<h3>Recadastrar credencial do canal (Admin)</h3>' +\n      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +\n      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +\n      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +\n      '<form class=\"grade\" id=\"f-credencial\">' +\n      '<label>Canal<select name=\"canal\"><option value=\"mercadolivre\">Mercado Livre</option><option value=\"nuvemshop\">Nuvemshop</option>' +\n      '<option value=\"bling\">Bling</option><option value=\"wix\">Wix</option><option value=\"shopee\">Shopee (leitura)</option></select></label>' +\n      '<label>Token Admin do Motos03<input name=\"token_motos\" type=\"password\" required></label>' +\n      '<label>ID da loja/site/vendedor<input name=\"site_id\"></label>' +\n      '<label class=\"largo\">Credencial<input name=\"credencial\" type=\"password\" required></label>' +\n      '<div><button class=\"acao\">Salvar credencial criptografada</button> ' +\n      '<button class=\"secundario\" type=\"button\" id=\"testar-canal\">Testar conexão</button></div></form>';\n    const chamarMotos = async (rota, corpo, token) => {\n      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {\n        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },\n        body: JSON.stringify(corpo) });\n      const d = await r.json().catch(() => ({}));\n      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));\n      return d;\n    };\n    ligarFormulario('f-credencial', async (d) => {\n      const r = await chamarMotos('/api/canais/credencial',\n        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);\n      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));\n    });\n    document.getElementById('testar-canal').onclick = async () => {\n      const f = document.getElementById('f-credencial');\n      try {\n        const r = await chamarMotos('/api/invoke/channel-sync',\n          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);\n        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n\n  async produtos() {\n    const [todosProdutos, lojasP, categoriasP] = await Promise.all([\n      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);\n    const fLoja = sessionStorage.getItem('filtro_loja') || '';\n    const fCat = sessionStorage.getItem('filtro_categoria') || '';\n    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';\n    const produtos = todosProdutos.filter((x) =>\n      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&\n      (!fCat || x.categoria === fCat));\n    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();\n    tela().innerHTML = cabecalho('Produtos',\n      'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +\n      '<p><button class=\"acao\" id=\"sincronizar\">Sincronizar produtos e categorias de todas as lojas</button> ' +\n      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +\n      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +\n      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +\n      '<div class=\"linha\"><select id=\"filtro-loja\"><option value=\"\">Todas as lojas</option>' +\n      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +\n      '<select id=\"filtro-categoria\"><option value=\"\">Todas as categorias</option>' +\n      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +\n      '<h3>Categorias por loja/departamento</h3>' + tabela([\n        ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],\n        ['Departamento', (c) => esc(c.departamento || '—')],\n        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +\n      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +\n      tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],\n        ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],\n        ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],\n        ['Condição', (p) => esc(p.condicao)],\n        ['Checkout', (p) => p.link_checkout ? '<a href=\"' + esc(p.link_checkout) + '\" target=\"_blank\" rel=\"noopener\">abrir</a>' : '—']], produtos) +\n      '<h3>Cadastrar produto</h3><form class=\"grade\" id=\"f-produto\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Categoria<input name=\"categoria\"></label>' +\n      '<label>Preço verificado<input name=\"preco\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Comissão verificada<input name=\"comissao\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Fonte<input name=\"fonte\" placeholder=\"motos03, logzz, kaiross01\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<div><button class=\"acao\">Salvar produto</button></div></form>';\n    document.getElementById('sincronizar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');\n        delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };\n    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };\n    ligarFormulario('f-produto', async (d) => {\n      if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;\n      await ObjetoProdutos.salvar(d); TELAS.produtos();\n    });\n  },\n\n  async crm() {\n    const clientes = await ObjetoCrm.clientes();\n    tela().innerHTML = cabecalho('CRM',\n      'Clientes e leads de todos os canais num funil só: lead → conversando → cliente → recorrente.') +\n      tabela([['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)], ['Observação', (c) => esc(c.observacao)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\" placeholder=\"Facebook Casa Prática, Logzz...\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n\n  async erp() {\n    const [pedidos, contas, estoque] = await Promise.all([\n      ObjetoErp.pedidos(), ObjetoErp.contas(), ObjetoErp.estoque()]);\n    const soma = (tipo) => contas.filter((c) => c.tipo === tipo && c.estado === 'aberta')\n      .reduce((s, c) => s + Number(c.valor || 0), 0);\n    tela().innerHTML = cabecalho('ERP básico',\n      'Pedidos, contas a pagar/receber e estoque das lojas orquestradas. Fiscal, PDV e logística entram depois, sem trocar de sistema.') +\n      '<div class=\"cartoes\">' +\n      '<div class=\"cartao\"><div class=\"num\">' + pedidos.length + '</div><div class=\"rot\">Pedidos</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('receber')) + '</div><div class=\"rot\">A receber (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('pagar')) + '</div><div class=\"rot\">A pagar (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + estoque.length + '</div><div class=\"rot\">Itens de estoque</div></div></div>' +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Vencimento', (c) => esc(c.vencimento || '—')], ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>' +\n      '<h3>Pedidos</h3>' + tabela([['Canal', (p) => esc(p.canal)],\n        ['Valor', (p) => moeda(p.valor)], ['Comissão', (p) => moeda(p.comissao)],\n        ['Estado', (p) => seloEstado(p.estado)]], pedidos);\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n};\nObject.assign(TELAS, {\n  async orquestrador() {\n    const [canais, produtos, pubs, fila] = await Promise.all([\n      ObjetoCanais.listar(), ObjetoProdutos.listar(),\n      ObjetoPublicacoes.listar(), ObjetoPublicacoes.fila()]);\n    const nomeCanal = (id) => (canais.find((c) => c.id === id) || {}).nome || ('canal ' + id);\n    tela().innerHTML = cabecalho('Orquestrador de Publicações',\n      'Uma publicação só, adaptada para cada canal: redes sociais, marketplaces e sites. ' +\n      'Agenda, fila e estado por rede — tudo aqui, sem postar em lugar nenhum sem a sua aprovação.') +\n      '<div class=\"trava\"><strong>Sem aprovação, nada sai.</strong> O fluxo é: rascunho → aguardando aprovação → ' +\n      'aprovada → agendada → pacotes preparados por canal (sem postar). Postar de verdade exige canal vinculado ' +\n      'e aprovação por canal. Conta nova (Casa Prática) aquece sem link de venda — contenção integrada.</div>' +\n      '<h3>Nova publicação</h3><form class=\"grade\" id=\"f-pub\">' +\n      '<label>Produto<select name=\"produto_id\" id=\"pub-produto\"><option value=\"\">— sem produto —</option>' +\n      produtos.map((p) => '<option value=\"' + p.id + '\">' + esc(p.nome) + '</option>').join('') + '</select></label>' +\n      '<label>Título<input name=\"titulo\" required></label>' +\n      '<label>Categoria<input name=\"categoria\" placeholder=\"casa utilidades\"></label>' +\n      '<label>Preço do checkout<input name=\"preco_checkout\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Agendar para<input name=\"agendada_para\" type=\"datetime-local\"></label>' +\n      '<label class=\"largo\">Texto<textarea name=\"texto\" required></textarea></label>' +\n      '<fieldset class=\"largo\"><legend>Canais</legend>' +\n      canais.map((c) => '<label style=\"display:inline-block;margin:4px 14px 4px 0\">' +\n        '<input type=\"checkbox\" name=\"canal\" value=\"' + c.id + '\" style=\"width:auto\"> ' +\n        esc(c.nome) + ' ' + seloEstado(c.estado) + '</label>').join('') + '</fieldset>' +\n      '<div class=\"largo\"><button class=\"acao\" type=\"button\" id=\"pub-preparar\">Preparar e ver adaptação por canal</button> ' +\n      '<button class=\"secundario\" type=\"submit\">Salvar como aguardando aprovação</button></div></form>' +\n      '<div id=\"pub-previa\"></div>' +\n      '<h3>Publicações</h3>' + tabela([\n        ['Título', (p) => '<strong>' + esc(p.titulo) + '</strong><br><small>' + esc(p.texto) + '</small>'],\n        ['Estado', (p) => seloEstado(p.estado)],\n        ['Agenda', (p) => esc(p.agendada_para || '—')],\n        ['Ações', (p) => p.estado === 'aguardando_aprovacao'\n          ? '<button class=\"secundario\" data-aprovar=\"' + p.id + '\">Aprovar</button> ' +\n            '<button class=\"secundario\" data-rejeitar=\"' + p.id + '\">Rejeitar</button>'\n          : p.estado === 'aprovada'\n            ? '<button class=\"secundario\" data-agendar=\"' + p.id + '\">Agendar</button> ' +\n              '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>'\n            : p.estado === 'agendada'\n              ? '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>' : '—'],\n      ], pubs) +\n      '<h3>Fila — estado por canal</h3>' + tabela([\n        ['Canal', (f) => esc(nomeCanal(f.canal_id))],\n        ['Estado', (f) => seloEstado(f.estado)],\n        ['Texto adaptado', (f) => '<small>' + esc(f.texto_adaptado) + '</small>'],\n        ['Agenda', (f) => esc(f.agendada_para || '—')],\n      ], fila);\n\n    const lerFormulario = () => {\n      const form = document.getElementById('f-pub');\n      const dados = Object.fromEntries(new FormData(form).entries());\n      dados.canal_ids = [...form.querySelectorAll('input[name=canal]:checked')]\n        .map((i) => Number(i.value));\n      return dados;\n    };\n    document.getElementById('pub-produto').onchange = (ev) => {\n      const p = produtos.find((x) => x.id === Number(ev.target.value));\n      if (!p) return;\n      const form = document.getElementById('f-pub');\n      form.titulo.value = p.nome; form.categoria.value = p.categoria || '';\n      form.preco_checkout.value = p.preco || ''; form.condicao.value = p.condicao || '';\n      form.link_checkout.value = p.link_checkout || '';\n    };\n    document.getElementById('pub-preparar').onclick = async () => {\n      const pub = lerFormulario();\n      const escolhidos = canais.filter((c) => pub.canal_ids.includes(c.id));\n      if (!escolhidos.length) { Mensagem.erro('Escolha pelo menos um canal.'); return; }\n      const r = await ObjetoPublicacoes.preparar(pub, escolhidos);\n      document.getElementById('pub-previa').innerHTML =\n        (r.problemas_contencao.length\n          ? '<div class=\"trava\"><strong>Contenção:</strong><ul>' +\n            r.problemas_contencao.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></div>' : '') +\n        r.pacotes.map((pac) => '<div class=\"pacote\"><strong>' + esc(pac.canal_nome) + '</strong> ' +\n          seloEstado(pac.estado) + '<pre>' + esc(pac.titulo) + '\\n' + esc(pac.texto) + '</pre>' +\n          (pac.avisos || []).map((a) => '<div class=\"aviso\">' + esc(a) + '</div>').join('') + '</div>').join('');\n    };\n    ligarFormulario('f-pub', async () => {\n      const pub = lerFormulario();\n      pub.estado = 'aguardando_aprovacao';\n      if (!pub.produto_id) delete pub.produto_id;\n      if (pub.preco_checkout === '') delete pub.preco_checkout;\n      if (!pub.agendada_para) delete pub.agendada_para;\n      await ObjetoPublicacoes.salvar(pub);\n      Mensagem.ok('Publicação salva aguardando a sua aprovação. Nada foi postado.');\n      TELAS.orquestrador();\n    });\n    tela().querySelectorAll('[data-aprovar]').forEach((b) => b.onclick = async () => {\n      if (!confirm('Aprovar esta publicação? Aprovar não posta nada: só libera preparar os pacotes por canal.')) return;\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.aprovar, 'aprovar', {});\n        Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-rejeitar]').forEach((b) => b.onclick = async () => {\n      const motivo = prompt('Motivo da rejeição (fica registrado):') || '';\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.rejeitar, 'rejeitar', { motivo });\n        Mensagem.ok(r.mensagem); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-agendar]').forEach((b) => b.onclick = async () => {\n      const quando = prompt('Agendar para (AAAA-MM-DDTHH:MM):');\n      if (!quando) return;\n      try { await ObjetoPublicacoes.acao(b.dataset.agendar, 'agendar', { agendada_para: quando });\n        Mensagem.ok('Agendada. Nada postado: monte a fila quando quiser preparar os pacotes.');\n        TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-fila]').forEach((b) => b.onclick = async () => {\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.fila, 'montar-fila', {});\n        Mensagem.ok(r.mensagem || 'Fila preparada sem postar.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n  },\n\n  async canais() {\n    const canais = await ObjetoCanais.listar();\n    const grupo = (g, titulo) => '<h3>' + titulo + '</h3>' + tabela([\n      ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n      ['Tipo', (c) => esc(c.tipo)], ['Papel (contenção)', (c) => esc(c.papel)],\n      ['Estado', (c) => seloEstado(c.estado)], ['Observação', (c) => esc(c.observacao)],\n    ], canais.filter((c) => c.grupo === g));\n    tela().innerHTML = cabecalho('Canais e Contenção',\n      'Inventário vivo dos canais: principal e reserva por tipo, estado de cada um. ' +\n      'Reserva morno e legítimo, com dados reais; se bloquear, estuda-se o motivo, corrige-se a causa e recorre-se pelos canais oficiais — nunca repetir o erro.') +\n      '<div class=\"trava\"><strong>Casa Prática:</strong> nome aprovado. A criação das contas é com os seus dados reais, ' +\n      'clique seu (senha e código nunca no chat). Depois: completar perfil, foto sem rosto, bio, primeiro post de ' +\n      'apresentação sem link, 1 post por dia no início. O orquestrador já prepara tudo sem postar.</div>' +\n      grupo('redes_sociais', 'Redes sociais — Casa Prática') +\n      grupo('marketplaces', 'Marketplaces') +\n      grupo('sites', 'Sites tipo Wix') +\n      '<h3>Cadastrar canal</h3><form class=\"grade\" id=\"f-canal\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>facebook</option><option>instagram</option><option>tiktok</option>' +\n      '<option>youtube</option><option>whatsapp</option><option>email</option><option>marketplace</option><option>site</option></select></label>' +\n      '<label>Grupo<select name=\"grupo\"><option>redes_sociais</option><option>marketplaces</option><option>sites</option></select></label>' +\n      '<label>Papel<select name=\"papel\"><option>principal</option><option>reserva</option></select></label>' +\n      '<label>Endereço/@<input name=\"url\"></label>' +\n      '<div><button class=\"acao\">Salvar canal</button></div></form>';\n    ligarFormulario('f-canal', async (d) => { d.estado = 'a_criar'; await ObjetoCanais.salvar(d); TELAS.canais(); });\n  },\n\n  async admin() {\n    tela().innerHTML = cabecalho('Admin — Configurações',\n      'Chaves A–F deste projeto, uma por vez, cada uma com seu Salvar e seu \"Onde pegar\". ' +\n      'O valor nunca aparece na tela depois de salvo — só \"configurada / não configurada\".') +\n      '<div class=\"chave\"><strong>Token Admin desta sessão</strong>' +\n      '<p><small>Para gravar dados (Admin escreve). Fica só nesta aba do navegador.</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"admin-token\" placeholder=\"Cole o token Admin (letra A)\">' +\n      '<button class=\"acao\" id=\"admin-token-salvar\">Usar nesta sessão</button></div></div>' +\n      '<div id=\"chaves\">Carregando chaves…</div>' +\n      '<p><button class=\"secundario\" id=\"aplicar\">Aplicar nas plataformas (gravar secrets no Cloudflare)</button></p>';\n    document.getElementById('admin-token-salvar').onclick = () => {\n      sessionStorage.setItem('dinka02_admin_token', document.getElementById('admin-token').value.trim());\n      Mensagem.ok('Token guardado nesta sessão. Recarregando as chaves…');\n      TELAS.admin();\n    };\n    const catalogoDemo = [\n      ['A','ADMIN_TOKEN','Token do Admin — a senha que libera gravar dados neste projeto','Você inventa um token forte (só você sabe) e cola aqui'],\n      ['B','DATABASE_URL','Endereço do banco de dados Neon deste projeto','Neon → projeto Dinka02 → Connect → copiar a connection string'],\n      ['C','NEON_API_KEY','Chave da conta Neon — criar/alterar bancos e tabelas','Neon → Account settings → API keys'],\n      ['D','CLOUDFLARE_API_TOKEN','Chave da conta Cloudflare — publicar o site e gravar segredos','Cloudflare → My Profile → API Tokens → Workers Scripts: Edit'],\n      ['E','CLOUDFLARE_ACCOUNT_ID','Número da conta Cloudflare — não é senha','Cloudflare → Workers & Pages → Account ID'],\n      ['F','PASTA_BACKUP','Pasta de backup na sua máquina','Caminho da pasta de backup'],\n    ].map(([letra, nome, rotulo, ondePegar]) => ({ letra, nome, rotulo, ondePegar, configurada: false }));\n    let chaves = catalogoDemo;\n    try {\n      const r = await Transporte.chamar('/api/configurar');\n      chaves = r.chaves;\n    } catch (e) {\n      MODO_DEMO = true; document.getElementById('selo-modo').hidden = false;\n    }\n    document.getElementById('chaves').innerHTML = chaves.map((c) =>\n      '<div class=\"chave\"><strong>' + c.letra + ') ' + esc(c.nome) + '</strong> ' +\n      seloEstado(c.configurada ? 'vinculado' : 'a_criar').replace(/vinculado|a criar/,\n        c.configurada ? 'configurada' : 'não configurada') +\n      '<p>' + esc(c.rotulo) + '<br><small>Onde pegar: ' + esc(c.ondePegar) + '</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"chave-' + c.nome + '\" placeholder=\"Cole o valor da chave ' + c.letra + '\">' +\n      '<button class=\"acao\" data-salvar-chave=\"' + c.nome + '\">Salvar ' + c.letra + '</button></div></div>').join('');\n    tela().querySelectorAll('[data-salvar-chave]').forEach((b) => b.onclick = async () => {\n      const nome = b.dataset.salvarChave;\n      const valor = document.getElementById('chave-' + nome).value.trim();\n      if (!valor) { Mensagem.erro('Cole o valor antes de salvar.'); return; }\n      try {\n        const r = await Transporte.chamar('/api/configurar',\n          { method: 'POST', body: JSON.stringify({ nome, valor }) });\n        Mensagem.ok(r.mensagem || 'Chave salva.'); TELAS.admin();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('aplicar').onclick = async () => {\n      try {\n        const r = await Transporte.chamar('/api/configurar/aplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok(r.mensagem || 'Aplicado.');\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n});\n\nObject.assign(TELAS, {\n  async inbox() {\n    let resumo = null, conversas = [], modelos = [], etiquetas = [];\n    try {\n      [resumo, conversas, modelos, etiquetas] = await Promise.all([\n        Transporte.chamar('/api/inbox/resumo'),\n        Transporte.chamar('/api/inbox/conversas?limite=200' +\n          (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +\n          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '')),\n        Transporte.chamar('/api/inbox/modelos'),\n        Transporte.chamar('/api/inbox/etiquetas')]);\n      conversas = conversas.conversas || conversas;\n      modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;\n    } catch (e) {\n      tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n        'WhatsApp e redes sociais num lugar só.') +\n        '<div class=\"trava\">Para abrir o Inbox, cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const canaisInbox = (resumo && resumo.canais) || [];\n    tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n      'Conversas do WhatsApp e das redes sociais num lugar só. Resposta nasce rascunho e só envia depois da sua aprovação e com canal conectado — nada de disparo em massa.') +\n      '<div class=\"cartoes\">' +\n      [['Contatos', resumo.contatos || 0], ['Conversas', resumo.conversas || 0],\n       ['Não lidas', resumo.nao_lidas || 0], ['Rascunhos', resumo.rascunhos_aguardando_aprovacao || 0],\n       ['Aprovadas sem enviar', resumo.aprovadas_sem_enviar || 0]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Estado por canal</h3>' + tabela([\n        ['Canal', (c) => '<strong>' + esc(c.nome || c.canal) + '</strong>'],\n        ['Estado', (c) => seloEstado(c.estado || (c.conectado ? 'vinculado' : 'a_criar'))],\n        ['O que falta', (c) => esc(c.falta || c.motivo || '—')]], canaisInbox) +\n      '<div class=\"linha\"><input id=\"inbox-busca\" placeholder=\"Buscar contato/conversa\" value=\"' +\n      esc(sessionStorage.getItem('inbox_busca') || '') + '\">' +\n      '<select id=\"inbox-canal\"><option value=\"\">Todos os canais</option>' +\n      ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>\n        '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +\n      '</select><button class=\"acao\" id=\"inbox-buscar\">Buscar</button></div>' +\n      '<h3>Conversas</h3><div id=\"inbox-lista\">' + tabela([\n        ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],\n        ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Não lidas', (c) => c.nao_lidas || 0],\n        ['Etiquetas', (c) => esc((c.etiquetas || []).join(', '))],\n        ['Abrir', (c) => '<button class=\"secundario\" data-conversa=\"' + c.id + '\">Abrir conversa</button>']], conversas) + '</div>' +\n      '<div id=\"inbox-conversa\"></div>' +\n      '<h3>Importar contatos (CSV ou vCard)</h3>' +\n      '<p><small>Importar não envia nada: só cadastra contato e conversa. Cole o conteúdo ou escolha o arquivo.</small></p>' +\n      '<form class=\"grade\" id=\"f-importar\"><label>Formato<select name=\"formato\"><option>csv</option><option>vcard</option></select></label>' +\n      '<label>Arquivo<input type=\"file\" id=\"importar-arquivo\"></label>' +\n      '<label class=\"largo\">Conteúdo<textarea name=\"conteudo\" placeholder=\"nome;telefone;email\"></textarea></label>' +\n      '<div><button class=\"acao\">Importar contatos</button></div></form>' +\n      '<h3>Modelos de resposta</h3>' + tabela([\n        ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],\n        ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +\n      '<form class=\"grade\" id=\"f-modelo\"><label>Nome do modelo<input name=\"nome\" required></label>' +\n      '<label class=\"largo\">Texto (use {{primeiro_nome}})<textarea name=\"texto\" required></textarea></label>' +\n      '<div><button class=\"acao\">Salvar modelo</button></div></form>' +\n      '<h3>Etiquetas</h3><p>' + (etiquetas.map((e) => esc(e.nome)).join(' · ') || 'Nenhuma ainda.') + '</p>' +\n      '<form class=\"grade\" id=\"f-etiqueta\"><label>Nova etiqueta<input name=\"nome\" required></label>' +\n      '<div><button class=\"acao\">Salvar etiqueta</button></div></form>';\n    document.getElementById('inbox-buscar').onclick = () => {\n      sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());\n      sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);\n      TELAS.inbox();\n    };\n    tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {\n      try {\n        const conv = await Transporte.chamar('/api/inbox/conversa/' + b.dataset.conversa);\n        const msgs = conv.mensagens || [];\n        document.getElementById('inbox-conversa').innerHTML =\n          '<h3>Conversa — ' + esc(conv.contato_nome || conv.nome || '') + ' (' + esc(conv.canal) + ')</h3>' +\n          (msgs.length ? msgs.map((m) => '<div class=\"pacote\"><strong>' + esc(m.direcao) + '</strong> ' +\n            seloEstado(m.estado) + '<pre>' + esc(m.texto) + '</pre>' +\n            (m.estado === 'rascunho'\n              ? '<button class=\"secundario\" data-aprovar-msg=\"' + m.id + '\">Aprovar resposta</button> ' +\n                '<button class=\"secundario\" data-rejeitar-msg=\"' + m.id + '\">Rejeitar</button>' : '') +\n            '</div>').join('') : '<p class=\"explica\">Sem mensagens ainda.</p>') +\n          '<form class=\"grade\" id=\"f-rascunho\"><label class=\"largo\">Resposta (rascunho — aprova antes de enviar)' +\n          '<textarea name=\"texto\" required></textarea></label>' +\n          '<div><button class=\"acao\">Salvar rascunho</button></div></form>';\n        ligarFormulario('f-rascunho', async (d) => {\n          await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',\n            { method: 'POST', body: JSON.stringify(d) });\n          Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');\n          TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-aprovar-msg]').forEach((x) => x.onclick = async () => {\n          const r = await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.aprovarMsg + '/aprovar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok(r.mensagem || 'Aprovada sem enviar (canal ainda não conectado).'); TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-rejeitar-msg]').forEach((x) => x.onclick = async () => {\n          await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.rejeitarMsg + '/rejeitar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok('Rascunho rejeitado.'); TELAS.inbox();\n        });\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('importar-arquivo').onchange = async (ev) => {\n      const arq = ev.target.files[0]; if (!arq) return;\n      document.querySelector('#f-importar textarea').value = await arq.text();\n      document.querySelector('#f-importar select').value = /\\.vcf$/i.test(arq.name) ? 'vcard' : 'csv';\n    };\n    ligarFormulario('f-importar', async (d) => {\n      const r = await Transporte.chamar('/api/inbox/importar-contatos',\n        { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Importação: ' + (r.novos ?? 0) + ' contatos, ' +\n        (r.atualizados || 0) + ' atualizados, 0 enviados.');\n      TELAS.inbox();\n    });\n    ligarFormulario('f-modelo', async (d) => {\n      await Transporte.chamar('/api/inbox/modelos', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Modelo salvo.'); TELAS.inbox();\n    });\n    ligarFormulario('f-etiqueta', async (d) => {\n      await Transporte.chamar('/api/inbox/etiquetas', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Etiqueta salva.'); TELAS.inbox();\n    });\n  },\n});\n\nconst MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],\n  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],\n  ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];\nconst menu = document.getElementById('menu');\nmenu.innerHTML = MENU.map(([id, rot]) => '<button data-tela=\"' + id + '\">' + rot + '</button>').join('');\nasync function abrir(id) {\n  menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));\n  try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }\n}\nmenu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset.tela));\nfetch('/api/versao').then((r) => r.json()).then((d) => {\n  if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;\n}).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });\nabrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');\n</script>\n</body>\n</html>\n";
+const __config = {"servico":"dinka02-api","versao":"0.4.1","tabelas":["lojas","canais","produtos","publicacoes","publicacao_canais","clientes","interacoes","pedidos","contas","estoque","contencao_registros","sincronizacoes","categorias","compras","publicacao_metricas"],"publicas":["lojas","canais","produtos","categorias"]};
+const __pagina = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Dinka02 — orquestração de lojas, marketplaces e publicações</title>\n<style>\n  :root{--fundo:#0f1420;--painel:#182032;--painel2:#1f2a44;--texto:#eef2f8;--suave:#9fb0c9;\n    --linha:#2b3a5c;--destaque:#ffb020;--ok:#37c978;--erro:#ff6b6b;--info:#4da3ff}\n  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;\n    background:var(--fundo);color:var(--texto)}\n  header{display:flex;gap:12px;align-items:center;padding:14px 20px;background:var(--painel);\n    border-bottom:1px solid var(--linha);flex-wrap:wrap}\n  header h1{font-size:20px;margin:0} header .sub{color:var(--suave);font-size:13px}\n  .selo{background:var(--destaque);color:#1a1200;border-radius:999px;padding:2px 10px;\n    font-size:12px;font-weight:700}\n  .selo.demo{background:var(--info);color:#04182e}\n  main{display:flex;min-height:calc(100vh - 60px)}\n  nav{width:220px;background:var(--painel);border-right:1px solid var(--linha);padding:12px}\n  nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);\n    padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}\n  nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}\n  section{flex:1;padding:20px;max-width:1180px}\n  h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}\n  .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}\n  .cartao{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px}\n  .cartao .num{font-size:30px;font-weight:800;color:var(--destaque)}\n  .cartao .rot{color:var(--suave);font-size:13px}\n  table{width:100%;border-collapse:collapse;background:var(--painel);border-radius:12px;overflow:hidden}\n  th,td{padding:10px 12px;border-bottom:1px solid var(--linha);text-align:left;font-size:14px;vertical-align:top}\n  th{color:var(--suave);font-size:12px;text-transform:uppercase;letter-spacing:.04em}\n  .estado{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}\n  .e-ok{background:#123d26;color:var(--ok)} .e-espera{background:#3d2f08;color:var(--destaque)}\n  .e-erro{background:#3d1414;color:var(--erro)} .e-neutro{background:var(--painel2);color:var(--suave)}\n  form.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;\n    background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin-bottom:16px}\n  label{font-size:13px;color:var(--suave);display:block}\n  input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;\n    border:1px solid var(--linha);background:var(--fundo);color:var(--texto);font-size:14px}\n  textarea{min-height:84px} .largo{grid-column:1/-1}\n  button.acao{background:var(--destaque);color:#1a1200;border:0;border-radius:8px;\n    padding:10px 16px;font-weight:700;cursor:pointer}\n  button.secundario{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);\n    border-radius:8px;padding:8px 12px;cursor:pointer}\n  .trava{background:#2a2105;border:1px solid var(--destaque);border-radius:12px;padding:14px 16px;margin:14px 0}\n  .pacote{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:14px;margin:10px 0}\n  .pacote pre{white-space:pre-wrap;font-family:inherit;margin:8px 0}\n  .aviso{color:var(--destaque);font-size:13px}\n  #mensagem{position:fixed;right:16px;bottom:16px;max-width:520px;border-radius:12px;\n    padding:14px 16px;display:none;z-index:9}\n  #mensagem.ok{background:#123d26;color:#d8ffe9;display:block}\n  #mensagem.erro{background:#3d1414;color:#ffe1e1;display:block}\n  #mensagem .texto{user-select:all;white-space:pre-wrap}\n  .chave{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin:12px 0}\n  .chave .linha{display:flex;gap:10px} .chave input{flex:1}\n  small{color:var(--suave)} a{color:var(--info)}\n  @media(max-width:760px){main{flex-direction:column}nav{width:auto;display:flex;flex-wrap:wrap}\n    nav button{width:auto}}\n</style>\n</head>\n<body>\n<header>\n  <h1>Dinka02</h1>\n  <span class=\"sub\">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>\n  <span class=\"selo\" id=\"selo-versao\">v0.3.0</span>\n  <span class=\"selo demo\" id=\"selo-modo\" hidden>demonstração local — nada gravado, nada postado</span>\n</header>\n<main>\n  <nav id=\"menu\"></nav>\n  <section id=\"tela\"></section>\n</main>\n<div id=\"mensagem\" role=\"status\"></div>\n\n<script>\n'use strict';\n// ===== Mensagens no padrão Renato: erro fica fixo e copiável; sucesso some em 6s.\nconst Mensagem = {\n  mostrar(texto, ok) {\n    const caixa = document.getElementById('mensagem');\n    caixa.className = ok ? 'ok' : 'erro';\n    caixa.innerHTML = '<div class=\"texto\"></div>' +\n      (ok ? '' : '<div style=\"margin-top:8px\"><button class=\"secundario\" id=\"msg-copiar\">Copiar</button> ' +\n        '<button class=\"secundario\" id=\"msg-fechar\">Fechar</button></div>');\n    caixa.querySelector('.texto').textContent = texto;\n    if (ok) setTimeout(() => { caixa.className = ''; caixa.style.display = 'none'; }, 6000);\n    else {\n      caixa.style.display = 'block';\n      document.getElementById('msg-fechar').onclick = () => { caixa.style.display = 'none'; };\n      document.getElementById('msg-copiar').onclick = () => navigator.clipboard.writeText(texto);\n    }\n  },\n  ok: (t) => Mensagem.mostrar(t, true),\n  erro: (t) => Mensagem.mostrar(t, false),\n};\n\n// ===== Transporte: cada objeto chama a API pelos próprios métodos.\nconst Transporte = {\n  token: () => sessionStorage.getItem('dinka02_admin_token') || '',\n  async chamar(caminho, opcoes) {\n    const r = await fetch(caminho, Object.assign({ headers: {} }, opcoes || {}, {\n      headers: Object.assign({ 'Content-Type': 'application/json' },\n        Transporte.token() ? { 'X-Admin-Token': Transporte.token() } : {},\n        (opcoes && opcoes.headers) || {}),\n    }));\n    const dados = await r.json().catch(() => ({}));\n    if (!r.ok) throw new Error(dados.erro || ('HTTP ' + r.status));\n    return dados;\n  },\n  listar: (tabela) => Transporte.chamar('/api/dados/' + tabela + '?limite=500'),\n  inserir: (tabela, dados) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'insert', dados }) }),\n  atualizar: (tabela, dados, match) => Transporte.chamar('/api/dados/' + tabela,\n    { method: 'POST', body: JSON.stringify({ acao: 'update', dados, match }) }),\n};\n\n// ===== Dados de demonstração (mesmos fatos do db/seed.sql) usados só\n// enquanto o banco Neon do Dinka02 não existe. Marcados na tela.\nconst DEMO = {\n  lojas: [\n    { id: 1, nome: 'Motos03', tipo: 'loja_propria', url: 'https://e-motos.net.br', plataforma: 'github-pages', estado: 'ativa', observacao: 'Loja principal; produtos promovidos pelo Dinka02.' },\n    { id: 2, nome: 'Kaiross01', tipo: 'loja_propria', url: 'https://kaiross01.linkportal.workers.dev', plataforma: 'cloudflare', estado: 'ativa', observacao: 'Loja própria Pix (Asaas); checkout reserva da contenção.' },\n    { id: 3, nome: 'Logzz02', tipo: 'afiliado', url: 'https://linkportal.github.io/logzz/', plataforma: 'logzz', estado: 'ativa', observacao: 'Venda afiliada paga na entrega, sem aparecer.' },\n    { id: 4, nome: 'InvistaTop01', tipo: 'vitrine', url: 'https://invista.top', plataforma: 'wix', estado: 'ativa', observacao: 'Vitrine de imóveis no Wix.' },\n  ],\n  canais: [\n    ['Casa Prática — Facebook','facebook','redes_sociais','principal','a_criar','Conta/Página nova com dados reais do Renato; 1º post apresentação sem link.'],\n    ['Casa Prática — Instagram','instagram','redes_sociais','principal','a_criar','Mesmo nome Casa Prática; aquecer antes de vender.'],\n    ['Casa Prática — TikTok','tiktok','redes_sociais','principal','a_criar','Vídeo só com as mãos (sem aparecer).'],\n    ['Casa Prática — YouTube','youtube','redes_sociais','reserva','a_criar','Vídeos de uso dos produtos, sem aparecer.'],\n    ['Casa Prática — WhatsApp','whatsapp','redes_sociais','principal','a_criar','Número da loja: decisão aberta (eSIM/chip x virtual).'],\n    ['Casa Prática — E-mail','email','redes_sociais','reserva','a_criar','E-mail da loja separado do pessoal.'],\n    ['Logzz','marketplace','marketplaces','principal','vinculado','Afiliado ativo. Cookie 0 dia: reenviar link no mesmo dia.'],\n    ['Mercado Livre','marketplace','marketplaces','principal','a_vincular','Vincular quando for vender por lá.'],\n    ['Shopee','marketplace','marketplaces','reserva','a_vincular','Sem CNPJ de loja; só com estoque próprio pequeno.'],\n    ['Amazon','marketplace','marketplaces','reserva','a_vincular','A vincular quando fizer sentido.'],\n    ['invista.top (Wix)','site','sites','principal','vinculado','Vitrine Wix do InvistaTop01.'],\n    ['Site Wix 2','site','sites','principal','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 3','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n    ['Site Wix 4','site','sites','reserva','a_cadastrar','Cadastrar endereço real.'],\n  ].map((c, i) => ({ id: i + 1, nome: c[0], tipo: c[1], grupo: c[2], papel: c[3], estado: c[4], observacao: c[5] })),\n  produtos: [\n    { id: 1, nome: 'Aspirador de Pó Portátil', categoria: 'casa', preco: 139.99, comissao: 56.00,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memgnygdg/oxnro-1-unidade',\n      condicao: 'frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 2, nome: 'Progressiva Vegetal Creme', categoria: 'beleza', preco: 150, comissao: 67.50,\n      link_checkout: 'https://entrega.logzz.com.br/pay/memknl6wl/nova-oferta--01-prog-sem-entrega-garantida-1907',\n      condicao: '1 unidade, frete grátis, paga na entrega', fonte: 'logzz', ativo: true },\n    { id: 3, nome: 'Volt R1 (Motos03)', categoria: 'moto elétrica', link_checkout: 'https://e-motos.net.br', fonte: 'motos03', ativo: true },\n  ],\n  publicacoes: [\n    { id: 1, titulo: 'Casa Prática chegou',\n      texto: 'Oi! A Casa Prática é a nossa lojinha de utilidades para o dia a dia: produtos práticos, preço claro e pagamento na entrega quando disponível. Fica por aqui que vem coisa boa.',\n      categoria: 'casa utilidades', estado: 'aguardando_aprovacao', canal_ids: [1, 2] },\n  ],\n  publicacao_canais: [],\n  clientes: [], interacoes: [], pedidos: [], contas: [], estoque: [], contencao_registros: [],\n};\nlet MODO_DEMO = false;\nconst CACHE = {};\n\nasync function carregar(tabela) {\n  try {\n    const linhas = await Transporte.listar(tabela);\n    CACHE[tabela] = Array.isArray(linhas) ? linhas : [];\n    return CACHE[tabela];\n  } catch (e) {\n    MODO_DEMO = true;\n    document.getElementById('selo-modo').hidden = false;\n    CACHE[tabela] = CACHE[tabela] || structuredClone(DEMO[tabela] || []);\n    return CACHE[tabela];\n  }\n}\nasync function gravar(tabela, dados) {\n  if (MODO_DEMO) {\n    dados.id = (CACHE[tabela].length + 1);\n    CACHE[tabela].push(dados);\n    Mensagem.ok('Guardado só nesta demonstração local. Com o banco Dinka02 criado, grava de verdade.');\n    return dados;\n  }\n  const r = await Transporte.inserir(tabela, dados);\n  Mensagem.ok('Salvo.');\n  return Array.isArray(r) ? r[0] : r;\n}\n\n// ===== Objetos: cada um chama a API pelos próprios métodos (padrão VFP).\nconst ObjetoLojas = { listar: () => carregar('lojas'), salvar: (d) => gravar('lojas', d) };\nconst ObjetoCanais = {\n  listar: () => carregar('canais'),\n  porGrupo: async (g) => (await carregar('canais')).filter((c) => c.grupo === g),\n  salvar: (d) => gravar('canais', d),\n};\nconst ObjetoProdutos = { listar: () => carregar('produtos'), salvar: (d) => gravar('produtos', d) };\nconst ObjetoCrm = {\n  clientes: () => carregar('clientes'), salvarCliente: (d) => gravar('clientes', d),\n  interacoes: () => carregar('interacoes'),\n};\nconst ObjetoErp = {\n  pedidos: () => carregar('pedidos'), contas: () => carregar('contas'),\n  estoque: () => carregar('estoque'), salvarConta: (d) => gravar('contas', d),\n};\nconst ObjetoPublicacoes = {\n  listar: () => carregar('publicacoes'),\n  fila: () => carregar('publicacao_canais'),\n  salvar: (d) => gravar('publicacoes', d),\n  async preparar(publicacao, canais) {\n    if (!MODO_DEMO) {\n      try {\n        return await Transporte.chamar('/api/publicacoes/preparar',\n          { method: 'POST', body: JSON.stringify({ publicacao, canais }) });\n      } catch (e) { /* cai para a prévia local abaixo */ }\n    }\n    return { pacotes: canais.map((c) => adaptarLocal(publicacao, c)),\n             problemas_contencao: validarLocal(publicacao, canais) };\n  },\n  async acao(id, acao, corpo) {\n    if (MODO_DEMO) throw new Error('Demonstração local: aprovar/agendar grava só com o banco Dinka02 criado e token Admin.');\n    return Transporte.chamar('/api/publicacoes/' + id + '/' + acao,\n      { method: 'POST', body: JSON.stringify(corpo || {}) });\n  },\n};\n\n// Prévia local da adaptação (espelho de api/orquestrador.cjs).\nconst REGRAS = { facebook:[2000,true,3], instagram:[2200,false,10], tiktok:[2200,false,8],\n  youtube:[5000,true,5], whatsapp:[1000,true,0], email:[5000,true,0],\n  marketplace:[2000,false,0], site:[8000,true,0] };\nfunction adaptarLocal(pub, canal) {\n  const [limite, aceitaLink, maxTags] = REGRAS[canal.tipo] || REGRAS.site;\n  const avisos = [];\n  let texto = String(pub.texto || '').trim();\n  if (pub.preco_checkout != null && pub.preco_checkout !== '') {\n    const preco = 'R$ ' + Number(pub.preco_checkout).toFixed(2).replace('.', ',');\n    if (!texto.includes(preco)) texto += '\\nPreço no checkout: ' + preco +\n      (pub.condicao ? ' — ' + pub.condicao : '');\n  }\n  const aquecendo = ['a_criar', 'aquecendo'].includes(canal.estado);\n  if (pub.link_checkout && aceitaLink && !aquecendo) texto += '\\n' + pub.link_checkout;\n  if (pub.link_checkout && aquecendo) avisos.push('Contenção: canal ' + canal.estado + ' — link de venda retirado.');\n  if (pub.link_checkout && !aceitaLink && canal.tipo !== 'marketplace') {\n    avisos.push('Sem link clicável neste canal: usar \"link na bio\".'); texto += '\\nLink na bio.';\n  }\n  const tags = String(pub.categoria || '').split(/\\s+/).filter((h) => h.length > 2)\n    .slice(0, maxTags).map((h) => '#' + h.toLowerCase());\n  if (tags.length) texto += '\\n' + tags.join(' ');\n  return { canal_nome: canal.nome, canal_tipo: canal.tipo, titulo: pub.titulo,\n    texto: texto.slice(0, limite), estado: 'preparada_sem_postar', avisos };\n}\nfunction validarLocal(pub, canais) {\n  const problemas = [];\n  const texto = (pub.titulo + ' ' + pub.texto).toLowerCase();\n  for (const p of ['emagreça','cura ','milagre','renda garantida','fique rico'])\n    if (texto.includes(p)) problemas.push('Promessa proibida (\"' + p.trim() + '\"): reescreva.');\n  for (const c of canais) {\n    if (c.estado === 'bloqueado') problemas.push('Canal ' + c.nome + ' bloqueado: recorrer e corrigir a causa.');\n    if (c.estado === 'a_criar') problemas.push('Canal ' + c.nome + ' ainda não criado (dados do Renato, clique dele). Pacote fica só preparado.');\n  }\n  return problemas;\n}\n</script>\n<script>\n// ===== Telas\nconst esc = (v) => String(v == null ? '' : v).replace(/[&<>\"']/g,\n  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst moeda = (v) => v == null || v === '' ? '—' :\n  'R$ ' + Number(v).toFixed(2).replace('.', ',');\nfunction seloEstado(estado) {\n  const classe = ['ativa','vinculado','publicada','aprovada','entregue','cliente','recorrente'].includes(estado) ? 'e-ok'\n    : ['aguardando_aprovacao','a_criar','a_vincular','a_cadastrar','aquecendo','agendada','preparada_sem_postar','lead','novo','aberta'].includes(estado) ? 'e-espera'\n    : ['bloqueado','erro','cancelada','limitado'].includes(estado) ? 'e-erro' : 'e-neutro';\n  return '<span class=\"estado ' + classe + '\">' + esc(String(estado || '').replace(/_/g, ' ')) + '</span>';\n}\nfunction tabela(colunas, linhas) {\n  if (!linhas.length) return '<p class=\"explica\">Nada cadastrado ainda.</p>';\n  return '<table><tr>' + colunas.map((c) => '<th>' + esc(c[0]) + '</th>').join('') + '</tr>' +\n    linhas.map((l) => '<tr>' + colunas.map((c) => '<td>' + c[1](l) + '</td>').join('') + '</tr>').join('') +\n    '</table>';\n}\nconst tela = () => document.getElementById('tela');\nfunction cabecalho(titulo, explica) {\n  return '<h2>' + esc(titulo) + '</h2><p class=\"explica\">' + esc(explica) + '</p>';\n}\nfunction ligarFormulario(id, aoEnviar) {\n  document.getElementById(id).onsubmit = async (ev) => {\n    ev.preventDefault();\n    const dados = Object.fromEntries(new FormData(ev.target).entries());\n    try { await aoEnviar(dados); } catch (e) { Mensagem.erro(e.message); }\n  };\n}\n\nconst TELAS = {\n  async dashboard() {\n    const [lojas, canais, produtos, pubs] = await Promise.all([\n      ObjetoLojas.listar(), ObjetoCanais.listar(), ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);\n    const aguardando = pubs.filter((p) => p.estado === 'aguardando_aprovacao').length;\n    const vinculados = canais.filter((c) => c.estado === 'vinculado').length;\n    tela().innerHTML = cabecalho('Dashboard',\n      'Suas lojas, canais e publicações num lugar só. O Dinka02 orquestra: ' +\n      'promove os produtos das suas lojas, prepara a publicação uma vez e adapta para cada canal.') +\n      '<div class=\"trava\"><strong>Trava de segurança:</strong> nada é postado sem a sua aprovação. ' +\n      'Mesmo aprovado, o sistema só prepara o pacote de cada canal — postar exige canal vinculado e aprovação por canal.</div>' +\n      '<div class=\"cartoes\">' +\n      [['Lojas orquestradas', lojas.length], ['Canais cadastrados', canais.length],\n       ['Canais vinculados', vinculados], ['Produtos ativos', produtos.filter((p) => p.ativo).length],\n       ['Publicações aguardando aprovação', aguardando],\n       ['Redes Casa Prática a criar', canais.filter((c) => c.estado === 'a_criar').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') +\n      '</div><h3>Próximos passos</h3><ol>' +\n      '<li>Criar o banco Neon próprio do Dinka02 e preencher Configurações A–F (Admin).</li>' +\n      '<li>Criar as contas Casa Prática com seus dados (clique seu) e aquecer sem link de venda.</li>' +\n      '<li>Aprovar a publicação teste já preparada no Orquestrador.</li>' +\n      '<li>Cadastrar os endereços reais dos sites Wix 2, 3 e 4 em Canais.</li></ol>';\n  },\n\n  async lojas() {\n    const lojas = await ObjetoLojas.listar();\n    tela().innerHTML = cabecalho('Lojas',\n      'As lojas que o Dinka02 orquestra. A loja própria fica no centro; fontes de produto são substituíveis.') +\n      tabela([['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>'],\n        ['Tipo', (l) => esc(l.tipo)], ['Endereço', (l) => l.url ? '<a href=\"' + esc(l.url) + '\" target=\"_blank\" rel=\"noopener\">' + esc(l.url) + '</a>' : '—'],\n        ['Plataforma', (l) => esc(l.plataforma)], ['Estado', (l) => seloEstado(l.estado)],\n        ['Observação', (l) => esc(l.observacao)]], lojas) +\n      '<h3>Cadastrar loja</h3><form class=\"grade\" id=\"f-loja\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>loja_propria</option><option>afiliado</option><option>vitrine</option></select></label>' +\n      '<label>Endereço<input name=\"url\" placeholder=\"https://\"></label>' +\n      '<label>Plataforma<input name=\"plataforma\"></label>' +\n      '<div><button class=\"acao\">Salvar loja</button></div></form>';\n    ligarFormulario('f-loja', async (d) => { await ObjetoLojas.salvar(d); TELAS.lojas(); });\n  },\n\n  async marketplaces() {\n    const canais = await ObjetoCanais.porGrupo('marketplaces');\n    tela().innerHTML = cabecalho('Marketplaces',\n      'Contas de marketplace vinculadas ou a vincular. Publicação para marketplace sai do mesmo Orquestrador, adaptada ao formato do canal.') +\n      tabela([['Marketplace', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Adaptador', (c) => esc(c.adaptador || '—')],\n        ['Lê', (c) => c.leitura ? 'sim' : 'não'], ['Escreve', (c) => c.escrita ? 'sim' : 'não'],\n        ['Papel', (c) => esc(c.papel)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Estado real do adaptador', (c) => esc((c.dados && c.dados.estado_real) || 'sem credencial — recadastrar abaixo')],\n        ['O que falta', (c) => esc((c.dados && (c.dados.falta || []).join('; ')) || c.observacao)]], canais) +\n      '<h3>Recadastrar credencial do canal (Admin)</h3>' +\n      '<p><small>A credencial vai direto para a motos03-api e fica criptografada no Neon do Motos. Nunca aparece na tela, no chat ou em log. ' +\n      'Mercado Livre: access token + Seller ID. Nuvemshop: token + ID da loja. Bling: Client ID + Secret. ' +\n      'Wix: chave de API + ID do site. Shopee (só leitura): JSON do app aprovado.</small></p>' +\n      '<form class=\"grade\" id=\"f-credencial\">' +\n      '<label>Canal<select name=\"canal\"><option value=\"mercadolivre\">Mercado Livre</option><option value=\"nuvemshop\">Nuvemshop</option>' +\n      '<option value=\"bling\">Bling</option><option value=\"wix\">Wix</option><option value=\"shopee\">Shopee (leitura)</option></select></label>' +\n      '<label>Token Admin do Motos03<input name=\"token_motos\" type=\"password\" required></label>' +\n      '<label>ID da loja/site/vendedor<input name=\"site_id\"></label>' +\n      '<label class=\"largo\">Credencial<input name=\"credencial\" type=\"password\" required></label>' +\n      '<div><button class=\"acao\">Salvar credencial criptografada</button> ' +\n      '<button class=\"secundario\" type=\"button\" id=\"testar-canal\">Testar conexão</button></div></form>';\n    const chamarMotos = async (rota, corpo, token) => {\n      const r = await fetch('https://motos03-api.linkportal.workers.dev' + rota, {\n        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },\n        body: JSON.stringify(corpo) });\n      const d = await r.json().catch(() => ({}));\n      if (!r.ok) throw new Error(d.erro || ('HTTP ' + r.status));\n      return d;\n    };\n    ligarFormulario('f-credencial', async (d) => {\n      const r = await chamarMotos('/api/canais/credencial',\n        { canal: d.canal, site_id: d.site_id, credencial: d.credencial }, d.token_motos);\n      Mensagem.ok('Credencial salva criptografada. Estado: ' + r.estado + ((r.falta || []).length ? ' — falta: ' + r.falta.join('; ') : ''));\n    });\n    document.getElementById('testar-canal').onclick = async () => {\n      const f = document.getElementById('f-credencial');\n      try {\n        const r = await chamarMotos('/api/invoke/channel-sync',\n          { acao: 'testar-conexao', canal: f.canal.value }, f.token_motos.value);\n        Mensagem.ok(r.ok ? 'Canal conectado: ' + (r.detalhe || r.estado) : 'Canal com erro: ' + (r.erro || r.estado));\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n\n  async produtos() {\n    const [todosProdutos, lojasP, categoriasP] = await Promise.all([\n      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);\n    const fLoja = sessionStorage.getItem('filtro_loja') || '';\n    const fCat = sessionStorage.getItem('filtro_categoria') || '';\n    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';\n    const produtos = todosProdutos.filter((x) =>\n      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&\n      (!fCat || x.categoria === fCat));\n    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();\n    tela().innerHTML = cabecalho('Produtos',\n      'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +\n      '<p><button class=\"acao\" id=\"sincronizar\">Sincronizar produtos e categorias de todas as lojas</button> ' +\n      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +\n      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +\n      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +\n      '<div class=\"linha\"><select id=\"filtro-loja\"><option value=\"\">Todas as lojas</option>' +\n      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +\n      '<select id=\"filtro-categoria\"><option value=\"\">Todas as categorias</option>' +\n      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +\n      '<h3>Categorias por loja/departamento</h3>' + tabela([\n        ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],\n        ['Departamento', (c) => esc(c.departamento || '—')],\n        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +\n      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +\n      tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],\n        ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],\n        ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],\n        ['Condição', (p) => esc(p.condicao)],\n        ['Checkout', (p) => p.link_checkout ? '<a href=\"' + esc(p.link_checkout) + '\" target=\"_blank\" rel=\"noopener\">abrir</a>' : '—']], produtos) +\n      '<h3>Cadastrar produto</h3><form class=\"grade\" id=\"f-produto\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Categoria<input name=\"categoria\"></label>' +\n      '<label>Preço verificado<input name=\"preco\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Comissão verificada<input name=\"comissao\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Fonte<input name=\"fonte\" placeholder=\"motos03, logzz, kaiross01\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<div><button class=\"acao\">Salvar produto</button></div></form>';\n    document.getElementById('sincronizar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');\n        delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };\n    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };\n    ligarFormulario('f-produto', async (d) => {\n      if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;\n      await ObjetoProdutos.salvar(d); TELAS.produtos();\n    });\n  },\n\n  async crm() {\n    const clientes = await ObjetoCrm.clientes();\n    tela().innerHTML = cabecalho('CRM',\n      'Clientes e leads de todos os canais num funil só: lead → conversando → cliente → recorrente.') +\n      tabela([['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)], ['Observação', (c) => esc(c.observacao)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\" placeholder=\"Facebook Casa Prática, Logzz...\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n\n  async erp() {\n    const [pedidos, contas, estoque] = await Promise.all([\n      ObjetoErp.pedidos(), ObjetoErp.contas(), ObjetoErp.estoque()]);\n    const soma = (tipo) => contas.filter((c) => c.tipo === tipo && c.estado === 'aberta')\n      .reduce((s, c) => s + Number(c.valor || 0), 0);\n    tela().innerHTML = cabecalho('ERP básico',\n      'Pedidos, contas a pagar/receber e estoque das lojas orquestradas. Fiscal, PDV e logística entram depois, sem trocar de sistema.') +\n      '<div class=\"cartoes\">' +\n      '<div class=\"cartao\"><div class=\"num\">' + pedidos.length + '</div><div class=\"rot\">Pedidos</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('receber')) + '</div><div class=\"rot\">A receber (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + moeda(soma('pagar')) + '</div><div class=\"rot\">A pagar (aberto)</div></div>' +\n      '<div class=\"cartao\"><div class=\"num\">' + estoque.length + '</div><div class=\"rot\">Itens de estoque</div></div></div>' +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Vencimento', (c) => esc(c.vencimento || '—')], ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>' +\n      '<h3>Pedidos</h3>' + tabela([['Canal', (p) => esc(p.canal)],\n        ['Valor', (p) => moeda(p.valor)], ['Comissão', (p) => moeda(p.comissao)],\n        ['Estado', (p) => seloEstado(p.estado)]], pedidos);\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n};\nObject.assign(TELAS, {\n  async orquestrador() {\n    const [canais, produtos, pubs, fila] = await Promise.all([\n      ObjetoCanais.listar(), ObjetoProdutos.listar(),\n      ObjetoPublicacoes.listar(), ObjetoPublicacoes.fila()]);\n    const nomeCanal = (id) => (canais.find((c) => c.id === id) || {}).nome || ('canal ' + id);\n    tela().innerHTML = cabecalho('Orquestrador de Publicações',\n      'Uma publicação só, adaptada para cada canal: redes sociais, marketplaces e sites. ' +\n      'Agenda, fila e estado por rede — tudo aqui, sem postar em lugar nenhum sem a sua aprovação.') +\n      '<div class=\"trava\"><strong>Sem aprovação, nada sai.</strong> O fluxo é: rascunho → aguardando aprovação → ' +\n      'aprovada → agendada → pacotes preparados por canal (sem postar). Postar de verdade exige canal vinculado ' +\n      'e aprovação por canal. Conta nova (Casa Prática) aquece sem link de venda — contenção integrada.</div>' +\n      '<h3>Nova publicação</h3><form class=\"grade\" id=\"f-pub\">' +\n      '<label>Produto<select name=\"produto_id\" id=\"pub-produto\"><option value=\"\">— sem produto —</option>' +\n      produtos.map((p) => '<option value=\"' + p.id + '\">' + esc(p.nome) + '</option>').join('') + '</select></label>' +\n      '<label>Título<input name=\"titulo\" required></label>' +\n      '<label>Categoria<input name=\"categoria\" placeholder=\"casa utilidades\"></label>' +\n      '<label>Preço do checkout<input name=\"preco_checkout\" type=\"number\" step=\"0.01\"></label>' +\n      '<label>Condição<input name=\"condicao\" placeholder=\"frete grátis, paga na entrega\"></label>' +\n      '<label>Link do checkout<input name=\"link_checkout\"></label>' +\n      '<label>Agendar para<input name=\"agendada_para\" type=\"datetime-local\"></label>' +\n      '<label class=\"largo\">Texto<textarea name=\"texto\" required></textarea></label>' +\n      '<fieldset class=\"largo\"><legend>Canais</legend>' +\n      canais.map((c) => '<label style=\"display:inline-block;margin:4px 14px 4px 0\">' +\n        '<input type=\"checkbox\" name=\"canal\" value=\"' + c.id + '\" style=\"width:auto\"> ' +\n        esc(c.nome) + ' ' + seloEstado(c.estado) + '</label>').join('') + '</fieldset>' +\n      '<div class=\"largo\"><button class=\"acao\" type=\"button\" id=\"pub-preparar\">Preparar e ver adaptação por canal</button> ' +\n      '<button class=\"secundario\" type=\"submit\">Salvar como aguardando aprovação</button></div></form>' +\n      '<div id=\"pub-previa\"></div>' +\n      '<h3>Publicações</h3>' + tabela([\n        ['Título', (p) => '<strong>' + esc(p.titulo) + '</strong><br><small>' + esc(p.texto) + '</small>'],\n        ['Estado', (p) => seloEstado(p.estado)],\n        ['Agenda', (p) => esc(p.agendada_para || '—')],\n        ['Ações', (p) => p.estado === 'aguardando_aprovacao'\n          ? '<button class=\"secundario\" data-aprovar=\"' + p.id + '\">Aprovar</button> ' +\n            '<button class=\"secundario\" data-rejeitar=\"' + p.id + '\">Rejeitar</button>'\n          : p.estado === 'aprovada'\n            ? '<button class=\"secundario\" data-agendar=\"' + p.id + '\">Agendar</button> ' +\n              '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>'\n            : p.estado === 'agendada'\n              ? '<button class=\"secundario\" data-fila=\"' + p.id + '\">Montar fila (preparar sem postar)</button>' : '—'],\n      ], pubs) +\n      '<h3>Fila — estado por canal</h3>' + tabela([\n        ['Canal', (f) => esc(nomeCanal(f.canal_id))],\n        ['Estado', (f) => seloEstado(f.estado)],\n        ['Texto adaptado', (f) => '<small>' + esc(f.texto_adaptado) + '</small>'],\n        ['Agenda', (f) => esc(f.agendada_para || '—')],\n      ], fila);\n\n    const lerFormulario = () => {\n      const form = document.getElementById('f-pub');\n      const dados = Object.fromEntries(new FormData(form).entries());\n      dados.canal_ids = [...form.querySelectorAll('input[name=canal]:checked')]\n        .map((i) => Number(i.value));\n      return dados;\n    };\n    document.getElementById('pub-produto').onchange = (ev) => {\n      const p = produtos.find((x) => x.id === Number(ev.target.value));\n      if (!p) return;\n      const form = document.getElementById('f-pub');\n      form.titulo.value = p.nome; form.categoria.value = p.categoria || '';\n      form.preco_checkout.value = p.preco || ''; form.condicao.value = p.condicao || '';\n      form.link_checkout.value = p.link_checkout || '';\n    };\n    document.getElementById('pub-preparar').onclick = async () => {\n      const pub = lerFormulario();\n      const escolhidos = canais.filter((c) => pub.canal_ids.includes(c.id));\n      if (!escolhidos.length) { Mensagem.erro('Escolha pelo menos um canal.'); return; }\n      const r = await ObjetoPublicacoes.preparar(pub, escolhidos);\n      document.getElementById('pub-previa').innerHTML =\n        (r.problemas_contencao.length\n          ? '<div class=\"trava\"><strong>Contenção:</strong><ul>' +\n            r.problemas_contencao.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></div>' : '') +\n        r.pacotes.map((pac) => '<div class=\"pacote\"><strong>' + esc(pac.canal_nome) + '</strong> ' +\n          seloEstado(pac.estado) + '<pre>' + esc(pac.titulo) + '\\n' + esc(pac.texto) + '</pre>' +\n          (pac.avisos || []).map((a) => '<div class=\"aviso\">' + esc(a) + '</div>').join('') + '</div>').join('');\n    };\n    ligarFormulario('f-pub', async () => {\n      const pub = lerFormulario();\n      pub.estado = 'aguardando_aprovacao';\n      if (!pub.produto_id) delete pub.produto_id;\n      if (pub.preco_checkout === '') delete pub.preco_checkout;\n      if (!pub.agendada_para) delete pub.agendada_para;\n      await ObjetoPublicacoes.salvar(pub);\n      Mensagem.ok('Publicação salva aguardando a sua aprovação. Nada foi postado.');\n      TELAS.orquestrador();\n    });\n    tela().querySelectorAll('[data-aprovar]').forEach((b) => b.onclick = async () => {\n      if (!confirm('Aprovar esta publicação? Aprovar não posta nada: só libera preparar os pacotes por canal.')) return;\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.aprovar, 'aprovar', {});\n        Mensagem.ok(r.mensagem || 'Aprovada.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-rejeitar]').forEach((b) => b.onclick = async () => {\n      const motivo = prompt('Motivo da rejeição (fica registrado):') || '';\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.rejeitar, 'rejeitar', { motivo });\n        Mensagem.ok(r.mensagem); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-agendar]').forEach((b) => b.onclick = async () => {\n      const quando = prompt('Agendar para (AAAA-MM-DDTHH:MM):');\n      if (!quando) return;\n      try { await ObjetoPublicacoes.acao(b.dataset.agendar, 'agendar', { agendada_para: quando });\n        Mensagem.ok('Agendada. Nada postado: monte a fila quando quiser preparar os pacotes.');\n        TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    tela().querySelectorAll('[data-fila]').forEach((b) => b.onclick = async () => {\n      try { const r = await ObjetoPublicacoes.acao(b.dataset.fila, 'montar-fila', {});\n        Mensagem.ok(r.mensagem || 'Fila preparada sem postar.'); TELAS.orquestrador();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n  },\n\n  async canais() {\n    const canais = await ObjetoCanais.listar();\n    const grupo = (g, titulo) => '<h3>' + titulo + '</h3>' + tabela([\n      ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n      ['Tipo', (c) => esc(c.tipo)], ['Papel (contenção)', (c) => esc(c.papel)],\n      ['Estado', (c) => seloEstado(c.estado)], ['Observação', (c) => esc(c.observacao)],\n    ], canais.filter((c) => c.grupo === g));\n    tela().innerHTML = cabecalho('Canais e Contenção',\n      'Inventário vivo dos canais: principal e reserva por tipo, estado de cada um. ' +\n      'Reserva morno e legítimo, com dados reais; se bloquear, estuda-se o motivo, corrige-se a causa e recorre-se pelos canais oficiais — nunca repetir o erro.') +\n      '<div class=\"trava\"><strong>Casa Prática:</strong> nome aprovado. A criação das contas é com os seus dados reais, ' +\n      'clique seu (senha e código nunca no chat). Depois: completar perfil, foto sem rosto, bio, primeiro post de ' +\n      'apresentação sem link, 1 post por dia no início. O orquestrador já prepara tudo sem postar.</div>' +\n      grupo('redes_sociais', 'Redes sociais — Casa Prática') +\n      grupo('marketplaces', 'Marketplaces') +\n      grupo('sites', 'Sites tipo Wix') +\n      '<h3>Cadastrar canal</h3><form class=\"grade\" id=\"f-canal\">' +\n      '<label>Nome<input name=\"nome\" required></label>' +\n      '<label>Tipo<select name=\"tipo\"><option>facebook</option><option>instagram</option><option>tiktok</option>' +\n      '<option>youtube</option><option>whatsapp</option><option>email</option><option>marketplace</option><option>site</option></select></label>' +\n      '<label>Grupo<select name=\"grupo\"><option>redes_sociais</option><option>marketplaces</option><option>sites</option></select></label>' +\n      '<label>Papel<select name=\"papel\"><option>principal</option><option>reserva</option></select></label>' +\n      '<label>Endereço/@<input name=\"url\"></label>' +\n      '<div><button class=\"acao\">Salvar canal</button></div></form>';\n    ligarFormulario('f-canal', async (d) => { d.estado = 'a_criar'; await ObjetoCanais.salvar(d); TELAS.canais(); });\n  },\n\n  async admin() {\n    tela().innerHTML = cabecalho('Admin — Configurações',\n      'Chaves A–F deste projeto, uma por vez, cada uma com seu Salvar e seu \"Onde pegar\". ' +\n      'O valor nunca aparece na tela depois de salvo — só \"configurada / não configurada\".') +\n      '<div class=\"chave\"><strong>Token Admin desta sessão</strong>' +\n      '<p><small>Para gravar dados (Admin escreve). Fica só nesta aba do navegador.</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"admin-token\" placeholder=\"Cole o token Admin (letra A)\">' +\n      '<button class=\"acao\" id=\"admin-token-salvar\">Usar nesta sessão</button></div></div>' +\n      '<div id=\"chaves\">Carregando chaves…</div>' +\n      '<p><button class=\"secundario\" id=\"aplicar\">Aplicar nas plataformas (gravar secrets no Cloudflare)</button></p>';\n    document.getElementById('admin-token-salvar').onclick = () => {\n      sessionStorage.setItem('dinka02_admin_token', document.getElementById('admin-token').value.trim());\n      Mensagem.ok('Token guardado nesta sessão. Recarregando as chaves…');\n      TELAS.admin();\n    };\n    const catalogoDemo = [\n      ['A','ADMIN_TOKEN','Token do Admin — a senha que libera gravar dados neste projeto','Você inventa um token forte (só você sabe) e cola aqui'],\n      ['B','DATABASE_URL','Endereço do banco de dados Neon deste projeto','Neon → projeto Dinka02 → Connect → copiar a connection string'],\n      ['C','NEON_API_KEY','Chave da conta Neon — criar/alterar bancos e tabelas','Neon → Account settings → API keys'],\n      ['D','CLOUDFLARE_API_TOKEN','Chave da conta Cloudflare — publicar o site e gravar segredos','Cloudflare → My Profile → API Tokens → Workers Scripts: Edit'],\n      ['E','CLOUDFLARE_ACCOUNT_ID','Número da conta Cloudflare — não é senha','Cloudflare → Workers & Pages → Account ID'],\n      ['F','PASTA_BACKUP','Pasta de backup na sua máquina','Caminho da pasta de backup'],\n    ].map(([letra, nome, rotulo, ondePegar]) => ({ letra, nome, rotulo, ondePegar, configurada: false }));\n    let chaves = catalogoDemo;\n    try {\n      const r = await Transporte.chamar('/api/configurar');\n      chaves = r.chaves;\n    } catch (e) {\n      MODO_DEMO = true; document.getElementById('selo-modo').hidden = false;\n    }\n    document.getElementById('chaves').innerHTML = chaves.map((c) =>\n      '<div class=\"chave\"><strong>' + c.letra + ') ' + esc(c.nome) + '</strong> ' +\n      seloEstado(c.configurada ? 'vinculado' : 'a_criar').replace(/vinculado|a criar/,\n        c.configurada ? 'configurada' : 'não configurada') +\n      '<p>' + esc(c.rotulo) + '<br><small>Onde pegar: ' + esc(c.ondePegar) + '</small></p>' +\n      '<div class=\"linha\"><input type=\"password\" id=\"chave-' + c.nome + '\" placeholder=\"Cole o valor da chave ' + c.letra + '\">' +\n      '<button class=\"acao\" data-salvar-chave=\"' + c.nome + '\">Salvar ' + c.letra + '</button></div></div>').join('');\n    tela().querySelectorAll('[data-salvar-chave]').forEach((b) => b.onclick = async () => {\n      const nome = b.dataset.salvarChave;\n      const valor = document.getElementById('chave-' + nome).value.trim();\n      if (!valor) { Mensagem.erro('Cole o valor antes de salvar.'); return; }\n      try {\n        const r = await Transporte.chamar('/api/configurar',\n          { method: 'POST', body: JSON.stringify({ nome, valor }) });\n        Mensagem.ok(r.mensagem || 'Chave salva.'); TELAS.admin();\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('aplicar').onclick = async () => {\n      try {\n        const r = await Transporte.chamar('/api/configurar/aplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok(r.mensagem || 'Aplicado.');\n      } catch (e) { Mensagem.erro(e.message); }\n    };\n  },\n});\n\nObject.assign(TELAS, {\n  async inbox() {\n    let resumo = null, conversas = [], modelos = [], etiquetas = [];\n    try {\n      [resumo, conversas, modelos, etiquetas] = await Promise.all([\n        Transporte.chamar('/api/inbox/resumo'),\n        Transporte.chamar('/api/inbox/conversas?limite=200' +\n          (sessionStorage.getItem('inbox_busca') ? '&busca=' + encodeURIComponent(sessionStorage.getItem('inbox_busca')) : '') +\n          (sessionStorage.getItem('inbox_canal') ? '&canal=' + sessionStorage.getItem('inbox_canal') : '') +\n          (sessionStorage.getItem('inbox_etiqueta') ? '&etiqueta=' + encodeURIComponent(sessionStorage.getItem('inbox_etiqueta')) : '')),\n        Transporte.chamar('/api/inbox/modelos'),\n        Transporte.chamar('/api/inbox/etiquetas')]);\n      conversas = conversas.conversas || conversas;\n      modelos = modelos.modelos || modelos; etiquetas = etiquetas.etiquetas || etiquetas;\n    } catch (e) {\n      tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n        'WhatsApp e redes sociais num lugar só.') +\n        '<div class=\"trava\">Para abrir o Inbox, cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const canaisInbox = (resumo && resumo.canais) || [];\n    tela().innerHTML = cabecalho('Inbox — mensagens concentradas',\n      'Conversas do WhatsApp e das redes sociais num lugar só. Resposta nasce rascunho e só envia depois da sua aprovação e com canal conectado — nada de disparo em massa.') +\n      '<div class=\"cartoes\">' +\n      [['Contatos', resumo.contatos || 0], ['Conversas', resumo.conversas || 0],\n       ['Não lidas', resumo.nao_lidas || 0], ['Rascunhos', resumo.rascunhos_aguardando_aprovacao || 0],\n       ['Aprovadas sem enviar', resumo.aprovadas_sem_enviar || 0]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Estado por canal</h3>' + tabela([\n        ['Canal', (c) => '<strong>' + esc(c.nome || c.canal) + '</strong>'],\n        ['Estado', (c) => seloEstado(c.estado || (c.conectado ? 'vinculado' : 'a_criar'))],\n        ['O que falta', (c) => esc(c.falta || c.motivo || '—')]], canaisInbox) +\n      '<div class=\"linha\"><input id=\"inbox-busca\" placeholder=\"Buscar contato/conversa\" value=\"' +\n      esc(sessionStorage.getItem('inbox_busca') || '') + '\">' +\n      '<select id=\"inbox-canal\"><option value=\"\">Todos os canais</option>' +\n      ['whatsapp','facebook','instagram','tiktok','youtube','email','motos03','manual'].map((c) =>\n        '<option' + (sessionStorage.getItem('inbox_canal') === c ? ' selected' : '') + '>' + c + '</option>').join('') +\n      '</select><input id=\"inbox-etiqueta\" placeholder=\"Etiqueta\" value=\"' + esc(sessionStorage.getItem('inbox_etiqueta') || '') + '\">' +\n      '<button class=\"acao\" id=\"inbox-buscar\">Buscar</button></div>' +\n      '<div class=\"linha\"><button class=\"secundario\" id=\"inbox-deduplicar\">Deduplicar contatos</button>' +\n      '<button class=\"secundario\" id=\"inbox-modelos-wa\">Modelos WhatsApp padrão</button></div>' +\n      '<h3>Conversas</h3><div id=\"inbox-lista\">' + tabela([\n        ['Contato', (c) => '<strong>' + esc(c.contato_nome || c.nome || '—') + '</strong>'],\n        ['Canal', (c) => esc(c.canal)], ['Estado', (c) => seloEstado(c.estado)],\n        ['Não lidas', (c) => c.nao_lidas || 0],\n        ['Etiquetas', (c) => esc((c.etiquetas || []).join(', '))],\n        ['Abrir', (c) => '<button class=\"secundario\" data-conversa=\"' + c.id + '\">Abrir conversa</button>']], conversas) + '</div>' +\n      '<div id=\"inbox-conversa\"></div>' +\n      '<h3>Importar contatos (CSV ou vCard)</h3>' +\n      '<p><small>Importar não envia nada: só cadastra contato e conversa. Cole o conteúdo ou escolha o arquivo.</small></p>' +\n      '<form class=\"grade\" id=\"f-importar\"><label>Formato<select name=\"formato\"><option>csv</option><option>vcard</option></select></label>' +\n      '<label>Arquivo<input type=\"file\" id=\"importar-arquivo\"></label>' +\n      '<label class=\"largo\">Conteúdo<textarea name=\"conteudo\" placeholder=\"nome;telefone;email\"></textarea></label>' +\n      '<div><button class=\"acao\">Importar contatos</button></div></form>' +\n      '<h3>Modelos de resposta</h3>' + tabela([\n        ['Modelo', (m) => '<strong>' + esc(m.nome) + '</strong>'],\n        ['Texto', (m) => '<small>' + esc(m.texto) + '</small>']], modelos) +\n      '<form class=\"grade\" id=\"f-modelo\"><label>Nome do modelo<input name=\"nome\" required></label>' +\n      '<label class=\"largo\">Texto (use {{primeiro_nome}})<textarea name=\"texto\" required></textarea></label>' +\n      '<div><button class=\"acao\">Salvar modelo</button></div></form>' +\n      '<h3>Etiquetas</h3><p>' + (etiquetas.map((e) => esc(e.nome)).join(' · ') || 'Nenhuma ainda.') + '</p>' +\n      '<form class=\"grade\" id=\"f-etiqueta\"><label>Nova etiqueta<input name=\"nome\" required></label>' +\n      '<div><button class=\"acao\">Salvar etiqueta</button></div></form>';\n    document.getElementById('inbox-buscar').onclick = () => {\n      sessionStorage.setItem('inbox_busca', document.getElementById('inbox-busca').value.trim());\n      sessionStorage.setItem('inbox_canal', document.getElementById('inbox-canal').value);\n      sessionStorage.setItem('inbox_etiqueta', document.getElementById('inbox-etiqueta').value.trim());\n      TELAS.inbox();\n    };\n    tela().querySelectorAll('[data-conversa]').forEach((b) => b.onclick = async () => {\n      try {\n        const conv = await Transporte.chamar('/api/inbox/conversa/' + b.dataset.conversa);\n        const msgs = conv.mensagens || [];\n        document.getElementById('inbox-conversa').innerHTML =\n          '<h3>Conversa — ' + esc(conv.contato_nome || conv.nome || '') + ' (' + esc(conv.canal) + ')</h3>' +\n          (msgs.length ? msgs.map((m) => '<div class=\"pacote\"><strong>' + esc(m.direcao) + '</strong> ' +\n            seloEstado(m.estado) + '<pre>' + esc(m.texto) + '</pre>' +\n            (m.estado === 'rascunho'\n              ? '<button class=\"secundario\" data-aprovar-msg=\"' + m.id + '\">Aprovar resposta</button> ' +\n                '<button class=\"secundario\" data-rejeitar-msg=\"' + m.id + '\">Rejeitar</button>' : '') +\n            '</div>').join('') : '<p class=\"explica\">Sem mensagens ainda.</p>') +\n          '<form class=\"grade\" id=\"f-rascunho\"><label class=\"largo\">Resposta (rascunho — aprova antes de enviar)' +\n          '<textarea name=\"texto\" required></textarea></label>' +\n          '<div><button class=\"acao\">Salvar rascunho</button></div></form>';\n        ligarFormulario('f-rascunho', async (d) => {\n          await Transporte.chamar('/api/inbox/conversa/' + conv.id + '/rascunho',\n            { method: 'POST', body: JSON.stringify(d) });\n          Mensagem.ok('Rascunho salvo. Aprove para deixar pronto — envio só com canal conectado.');\n          TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-aprovar-msg]').forEach((x) => x.onclick = async () => {\n          const r = await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.aprovarMsg + '/aprovar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok(r.mensagem || 'Aprovada sem enviar (canal ainda não conectado).'); TELAS.inbox();\n        });\n        tela().querySelectorAll('[data-rejeitar-msg]').forEach((x) => x.onclick = async () => {\n          await Transporte.chamar('/api/inbox/mensagem/' + x.dataset.rejeitarMsg + '/rejeitar',\n            { method: 'POST', body: '{}' });\n          Mensagem.ok('Rascunho rejeitado.'); TELAS.inbox();\n        });\n      } catch (e) { Mensagem.erro(e.message); }\n    });\n    document.getElementById('inbox-deduplicar').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/deduplicar', { method: 'POST', body: '{}' });\n        Mensagem.ok('Deduplicação: ' + (r.mesclados || 0) + ' contatos mesclados em ' + (r.grupos || 0) + ' grupos. Nada apagado.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('inbox-modelos-wa').onclick = async () => {\n      try { const r = await Transporte.chamar('/api/inbox/modelos/padrao-whatsapp', { method: 'POST', body: '{}' });\n        Mensagem.ok('Modelos WhatsApp: ' + (r.criados || 0) + ' criados, ' + (r.existentes || 0) + ' já existiam.'); TELAS.inbox();\n      } catch (e) { Mensagem.erro(e.message); } };\n    document.getElementById('importar-arquivo').onchange = async (ev) => {\n      const arq = ev.target.files[0]; if (!arq) return;\n      document.querySelector('#f-importar textarea').value = await arq.text();\n      document.querySelector('#f-importar select').value = /\\.vcf$/i.test(arq.name) ? 'vcard' : 'csv';\n    };\n    ligarFormulario('f-importar', async (d) => {\n      const r = await Transporte.chamar('/api/inbox/importar-contatos',\n        { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Importação: ' + (r.novos ?? 0) + ' contatos, ' +\n        (r.atualizados || 0) + ' atualizados, 0 enviados.');\n      TELAS.inbox();\n    });\n    ligarFormulario('f-modelo', async (d) => {\n      await Transporte.chamar('/api/inbox/modelos', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Modelo salvo.'); TELAS.inbox();\n    });\n    ligarFormulario('f-etiqueta', async (d) => {\n      await Transporte.chamar('/api/inbox/etiquetas', { method: 'POST', body: JSON.stringify(d) });\n      Mensagem.ok('Etiqueta salva.'); TELAS.inbox();\n    });\n  },\n});\n\nObject.assign(TELAS, {\n  async calendario() {\n    let cal, fila;\n    try {\n      [cal, fila] = await Promise.all([\n        Transporte.chamar('/api/publicacoes/calendario?dias=7'),\n        Transporte.chamar('/api/publicacoes/fila')]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('Calendário de publicações', 'Semana, fila por canal e métricas manuais.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('Calendário de publicações',\n      'Grade semanal e fila por canal. Métrica é registro manual do que você viu no canal — nada posta sozinho.') +\n      (cal.grade || []).map((d) => '<h3>' + esc(d.dia || d.data) + '</h3>' +\n        ((d.publicacoes || []).length ? tabela([\n          ['Título', (x) => '<strong>' + esc(x.titulo) + '</strong>'],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Canais', (x) => esc((x.canais || []).map((c) => c.canal_nome || c.nome).join(', '))],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], d.publicacoes)\n          : '<p class=\"explica\">Nada neste dia.</p>')).join('') +\n      '<h3>Fila por canal</h3>' + (fila.por_canal || []).map((g) =>\n        '<h4>' + esc(g.canal_nome) + ' (' + (g.total || 0) + ')</h4>' + tabela([\n          ['Publicação', (x) => esc(x.titulo || x.publicacao_titulo || x.publicacao_id)],\n          ['Estado', (x) => seloEstado(x.estado)],\n          ['Agendada', (x) => esc(x.agendada_para || '—')]], g.itens || [])).join('') +\n      '<h3>Registrar métrica manual</h3><form class=\"grade\" id=\"f-metrica\">' +\n      '<label>ID da publicação<input name=\"publicacao_id\" type=\"number\" required></label>' +\n      '<label>Visualizações<input name=\"visualizacoes\" type=\"number\" min=\"0\"></label>' +\n      '<label>Cliques<input name=\"cliques\" type=\"number\" min=\"0\"></label>' +\n      '<label>Respostas<input name=\"respostas\" type=\"number\" min=\"0\"></label>' +\n      '<label>Pedidos<input name=\"pedidos\" type=\"number\" min=\"0\"></label>' +\n      '<label>Receita R$<input name=\"receita\" type=\"number\" step=\"0.01\" min=\"0\"></label>' +\n      '<label class=\"largo\">Observação<input name=\"observacao\"></label>' +\n      '<div><button class=\"acao\">Registrar métrica</button></div></form><div id=\"metricas-lista\"></div>';\n    ligarFormulario('f-metrica', async (d) => {\n      const id = d.publicacao_id; delete d.publicacao_id;\n      await Transporte.chamar('/api/publicacoes/' + id + '/metricas',\n        { method: 'POST', body: JSON.stringify(d) });\n      const r = await Transporte.chamar('/api/publicacoes/' + id + '/metricas');\n      const t = r.totais || {};\n      document.getElementById('metricas-lista').innerHTML =\n        '<p class=\"explica\">Totais da publicação ' + esc(id) + ': ' + (t.visualizacoes || 0) +\n        ' visualizações, ' + (t.cliques || 0) + ' cliques, ' + (t.pedidos || 0) + ' pedidos, ' +\n        moeda(t.receita) + (t.conversao_percentual != null\n          ? ', conversão ' + Number(t.conversao_percentual).toFixed(2).replace('.', ',') + '%' : '') + '.</p>';\n      Mensagem.ok('Métrica registrada.');\n    });\n  },\n  async erp() {\n    let resumo, pedidos, compras, estoque, contas;\n    try {\n      [resumo, pedidos, compras, estoque, contas] = await Promise.all([\n        Transporte.chamar('/api/dinka02/erp/resumo'),\n        Transporte.chamar('/api/dinka02/erp/pedidos?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/compras?limite=200'),\n        Transporte.chamar('/api/dinka02/erp/estoque?limite=200'),\n        ObjetoErp.contas()]);\n      pedidos = pedidos.pedidos || pedidos; compras = compras.compras || compras;\n      estoque = estoque.produtos || estoque.itens || estoque;\n    } catch (e) {\n      tela().innerHTML = cabecalho('ERP', 'Pedidos, compras, estoque e contas.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    tela().innerHTML = cabecalho('ERP — pedidos, compras e estoque reais',\n      'Pedidos e compras sincronizados do Motos03; estoque lido dos produtos. Detalhe do pedido pelo ID na API.') +\n      '<div class=\"cartoes\">' +\n      [['Pedidos', (resumo.totais || {}).pedidos ?? pedidos.length],\n       ['Compras', (resumo.totais || {}).compras ?? compras.length],\n       ['Estoque baixo', (resumo.estoque || {}).estoque_baixo ?? 0],\n       ['Contas abertas', contas.filter((c) => c.estado === 'aberta').length]]\n        .map(([rot, num]) => '<div class=\"cartao\"><div class=\"num\">' + num + '</div><div class=\"rot\">' + rot + '</div></div>').join('') + '</div>' +\n      '<h3>Pedidos (Motos03)</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Cliente', (x) => esc((x.dados && (x.dados.cliente_nome || x.dados.recipient)) || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Data', (x) => esc(String(x.criado_em || '').slice(0, 10))]], pedidos) +\n      '<h3>Compras</h3>' + tabela([\n        ['ID origem', (x) => esc(x.origem_id || x.id)],\n        ['Fornecedor', (x) => esc(x.fornecedor || '—')],\n        ['Valor', (x) => moeda(x.valor)], ['Estado', (x) => seloEstado(x.estado)],\n        ['Prevista', (x) => esc(String(x.prevista_em || '').slice(0, 10) || '—')]], compras) +\n      '<h3>Estoque</h3>' + tabela([\n        ['Produto', (x) => '<strong>' + esc(x.nome) + '</strong>'],\n        ['Categoria', (x) => esc(x.categoria)],\n        ['Estoque', (x) => x.estoque ?? (x.dados && x.dados.stock) ?? '—'],\n        ['Alerta', (x) => x.alerta ? seloEstado('limitado') + ' ' + esc(x.alerta.replace(/_/g,' ')) : '']], estoque) +\n      '<h3>Contas</h3>' + tabela([['Tipo', (c) => esc(c.tipo)],\n        ['Descrição', (c) => esc(c.descricao)], ['Valor', (c) => moeda(c.valor)],\n        ['Estado', (c) => seloEstado(c.estado)]], contas) +\n      '<h3>Lançar conta</h3><form class=\"grade\" id=\"f-conta\">' +\n      '<label>Tipo<select name=\"tipo\"><option>receber</option><option>pagar</option></select></label>' +\n      '<label>Descrição<input name=\"descricao\" required></label>' +\n      '<label>Valor<input name=\"valor\" type=\"number\" step=\"0.01\" required></label>' +\n      '<label>Vencimento<input name=\"vencimento\" type=\"date\"></label>' +\n      '<div><button class=\"acao\">Salvar conta</button></div></form>';\n    ligarFormulario('f-conta', async (d) => { await ObjetoErp.salvarConta(d); TELAS.erp(); });\n  },\n  async crm() {\n    let funil, clientes;\n    try {\n      [funil, clientes] = await Promise.all([\n        Transporte.chamar('/api/dinka02/crm/funil'), ObjetoCrm.clientes()]);\n    } catch (e) {\n      tela().innerHTML = cabecalho('CRM', 'Funil a partir dos contatos do Inbox.') +\n        '<div class=\"trava\">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';\n      return;\n    }\n    const etapas = Object.entries(funil.contagens || {}).map(([etapa, total]) => ({ etapa, total }));\n    tela().innerHTML = cabecalho('CRM — funil dos contatos',\n      'Funil calculado dos contatos/conversas do Inbox e dos pedidos ligados. Cadastrar cliente manual continua abaixo.') +\n      '<div class=\"cartoes\">' + etapas.map((e) =>\n        '<div class=\"cartao\"><div class=\"num\">' + (e.total ?? e.quantidade ?? 0) +\n        '</div><div class=\"rot\">' + esc(e.etapa || e.nome) + '</div></div>').join('') + '</div>' +\n      '<h3>Clientes cadastrados</h3>' + tabela([\n        ['Nome', (c) => '<strong>' + esc(c.nome) + '</strong>'],\n        ['Contato', (c) => esc(c.contato)], ['Origem', (c) => esc(c.origem)],\n        ['Etapa', (c) => seloEstado(c.etapa)]], clientes) +\n      '<h3>Cadastrar cliente/lead</h3><form class=\"grade\" id=\"f-cliente\">' +\n      '<label>Nome<input name=\"nome\" required></label><label>Contato (WhatsApp/e-mail)<input name=\"contato\"></label>' +\n      '<label>Origem<input name=\"origem\"></label>' +\n      '<label>Etapa<select name=\"etapa\"><option>lead</option><option>conversando</option><option>cliente</option><option>recorrente</option><option>inativo</option></select></label>' +\n      '<div><button class=\"acao\">Salvar</button></div></form>';\n    ligarFormulario('f-cliente', async (d) => { await ObjetoCrm.salvarCliente(d); TELAS.crm(); });\n  },\n});\n\n\nconst MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],\n  ['produtos','Produtos'],['crm','CRM'],['erp','ERP'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],\n  ['canais','Canais e Contenção'],['inbox','Inbox'],['admin','Admin Configurações']];\nconst menu = document.getElementById('menu');\nmenu.innerHTML = MENU.map(([id, rot]) => '<button data-tela=\"' + id + '\">' + rot + '</button>').join('');\nasync function abrir(id) {\n  menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));\n  try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }\n}\nmenu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset.tela));\nfetch('/api/versao').then((r) => r.json()).then((d) => {\n  if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;\n}).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });\nabrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');\n</script>\n</body>\n</html>\n";
 const __api = __nucleo.criarApi(__config);
 const __cfg = __configurar.criarConfigurar({ loja: __configurar.lojaSql(__neon.sqlNeon), workerNome: __config.servico });
 const __d02 = __dinka02.criarDinka02({ sqlNeon: __neon.sqlNeon, orquestrador: __orq, sincronizar: __sinc, catalogo: __catalogo });
 const __inboxApi = __inbox.criarInbox({ sql: __neon.sqlNeon });
+const __calApi = __calendario.criarCalendario({ sql: __neon.sqlNeon });
+const __erpApi = __erp.criarErp({ sql: __neon.sqlNeon });
 export default { async fetch(req, env) {
   const caminho = new URL(req.url).pathname;
   let r = await __cfg.tratar(req, env); if (r) return r;
+  r = await __calApi.tratar(req, env); if (r) return r;
+  r = await __erpApi.tratar(req, env); if (r) return r;
   r = await __d02.tratar(req, env); if (r) return r;
   r = await __inboxApi.tratar(req, env); if (r) return r;
   if (caminho.startsWith('/api/')) return __api.tratar(req, env);
