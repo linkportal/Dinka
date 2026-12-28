@@ -20,6 +20,8 @@
   nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);
     padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}
   nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}
+  .menu-grupo{color:var(--suave);font-size:12px;text-transform:uppercase;
+    letter-spacing:.06em;margin:14px 12px 4px;font-weight:700}
   section{flex:1;padding:20px;max-width:1180px}
   h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}
   .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
@@ -495,6 +497,9 @@ const TELAS = {
           a_criar: canais.filter((c) => c.estado === 'a_criar').length },
         lojas: lojas.length };
     }
+    let graficos = null;
+    try { graficos = await ObjetoTelas.graficos(); }
+    catch (e) { graficos = null; }
     const cartao = (rot, num, telaAlvo) =>
       '<div class="cartao"' + (telaAlvo
         ? ' data-atalho-rapido="' + telaAlvo + '" style="cursor:pointer"'
@@ -558,6 +563,7 @@ const TELAS = {
         'canais') +
       cartao('Lojas orquestradas', d.lojas ?? '—', 'lojas') +
       '</div>' +
+      graficosDashboardHtml(graficos) +
       atalhosRapidosHtml() +
       ((d.estoque_critico || []).length
         ? '<h3>Estoque crítico (menor primeiro)</h3>' + tabela([
@@ -3366,13 +3372,1111 @@ async function renderGestaoOutraLoja(loja) {
     abrirRegistro(document.getElementById('glo-tabela').value, null);
 }
 
+
+// ===== Telas próprias do Motos03 (absorção do Admin antigo):
+// impostos, custos/margem, cupons/promoções, blog/vídeos, SEO,
+// indicações, concorrentes, prospecção, lembretes e tarefas CRM.
+// Lista vem do espelho (gestao-lojas/tabela); salvar/excluir escreve
+// NA ORIGEM (gestao-lojas/registro). Resumos vêm de /telas/* (se a
+// rota falhar, a tela mostra a falta e o CRUD do espelho segue).
+// blog_posts/videos/coupons/promotions não têm exclusão na origem
+// (422): a mensagem aparece fixa/copiável e a tela oferece desativar.
+const ObjetoTelas = {
+  tabela: (nome, busca) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/tabela/' + nome + '?limite=1000' +
+    (busca ? '&busca=' + encodeURIComponent(busca) : '')),
+  registro: (tabela, corpo) => Transporte.chamar(
+    '/api/dinka02/gestao-lojas/registro/' + tabela,
+    { method: 'POST', body: JSON.stringify(corpo) }),
+  graficos: () => Transporte.chamar('/api/dinka02/telas/graficos?dias=30'),
+  custos: () => Transporte.chamar('/api/dinka02/telas/custos'),
+  impostos: () => Transporte.chamar('/api/dinka02/telas/impostos'),
+  lembretes: () => Transporte.chamar('/api/dinka02/telas/lembretes'),
+  prospeccao: () => Transporte.chamar('/api/dinka02/telas/prospeccao'),
+};
+const ROTULOS_CAMPOS = {
+  name: 'Nome', nome: 'Nome', title: 'Título', titulo: 'Título',
+  email: 'E-mail', phone: 'Telefone/WhatsApp', telefone: 'Telefone',
+  website_url: 'Site (URL)', url: 'Link (URL)', notes: 'Observações',
+  observacao: 'Observação', description: 'Descrição',
+  price: 'Preço', preco: 'Preço', custo: 'Custo', valor: 'Valor',
+  status: 'Estado', estado: 'Estado', active: 'Ativo', ativo: 'Ativo',
+  code: 'Código', codigo: 'Código', category: 'Categoria',
+  categoria: 'Categoria', departamento: 'Departamento',
+  store_code: 'Departamento', supplier_id: 'ID do fornecedor',
+  competitor_id: 'ID do concorrente', contact_id: 'ID do contato',
+  product_name: 'Produto', due_date: 'Vencimento', data: 'Data',
+  created_at: 'Criado em', updated_at: 'Atualizado em',
+  rate_percent: 'Alíquota (%)', commission_percent: 'Comissão (%)',
+  discount_type: 'Tipo de desconto', discount_value: 'Valor do desconto',
+  valid_from: 'Válido de', valid_until: 'Válido até',
+  applies_to: 'Aplica-se a', slug: 'Slug (endereço da página)',
+  excerpt: 'Resumo', content: 'Conteúdo', author: 'Autor',
+  cover_image: 'Imagem de capa (URL)', video_url: 'Vídeo (URL)',
+  thumbnail: 'Miniatura (URL)', sort_order: 'Ordem',
+  is_default: 'É o padrão', key: 'Chave', value: 'Valor',
+  estoque: 'Estoque', stock: 'Estoque', total: 'Total',
+  pedidos: 'Pedidos', produtos: 'Produtos', fornecedor: 'Fornecedor',
+};
+function rotuloCampo(chave) {
+  return ROTULOS_CAMPOS[chave] ||
+    String(chave).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
+function fmtData(v) {
+  if (v == null || v === '') return '—';
+  return esc(String(v).slice(0, 19).replace('T', ' '));
+}
+function fmtPct(v) {
+  if (v == null || v === '' || !Number.isFinite(Number(v))) return '—';
+  return Number(v).toFixed(2).replace('.', ',') + '%';
+}
+function fmtSimNao(v) {
+  if (v == null || v === '') return '—';
+  return (v === true || v === 1 || v === '1' || v === 'true' ||
+    v === 'sim') ? 'sim' : 'não';
+}
+function valorGenerico(chave, v) {
+  if (v == null || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  if (typeof v === 'object')
+    return esc(JSON.stringify(v).slice(0, 90));
+  const k = String(chave).toLowerCase();
+  if (/(^|_)(url|link|site|imagem|image|thumbnail)/.test(k) &&
+      /^https?:\/\//.test(String(v)))
+    return '<a href="' + esc(v) + '" target="_blank" rel="noopener">' +
+      esc(String(v).slice(0, 60)) + '</a>';
+  if (/(percent|aliquota|rate)/.test(k) && Number.isFinite(Number(v)))
+    return fmtPct(v);
+  if (/(preco|price|valor|custo|total|comissao|receita|margem_valor)/.test(k) &&
+      Number.isFinite(Number(v))) return moeda(v);
+  if (/(data|_at$|date|vencimento|valid)/.test(k)) return fmtData(v);
+  return esc(String(v).slice(0, 120));
+}
+// Tabela a partir de objetos de forma não conhecida (resumos /telas/*):
+// colunas são as chaves que vierem, formatadas pelo nome da chave.
+function tabelaGenerica(lista) {
+  if (lista == null) return '<p class="explica">Sem registro.</p>';
+  if (!Array.isArray(lista)) {
+    if (typeof lista === 'object') {
+      const entradas = Object.entries(lista);
+      if (!entradas.length) return '<p class="explica">Sem registro.</p>';
+      return tabela([['Item', (e) => esc(rotuloCampo(e[0]))],
+        ['Valor', (e) => valorGenerico(e[0], e[1])]], entradas);
+    }
+    return '<p>' + esc(lista) + '</p>';
+  }
+  if (!lista.length) return '<p class="explica">Nada cadastrado ainda.</p>';
+  const achatar = (x) => (x && typeof x === 'object' &&
+    x.dados && typeof x.dados === 'object' && !Array.isArray(x.dados))
+    ? Object.assign({}, x.dados, x) : x;
+  const itens = lista.map(achatar);
+  const chaves = [];
+  for (const item of itens) {
+    if (!item || typeof item !== 'object') continue;
+    for (const k of Object.keys(item))
+      if (!chaves.includes(k) && k !== 'dados') chaves.push(k);
+  }
+  const usar = chaves.slice(0, 8);
+  if (!usar.length)
+    return tabela([['Valor', (x) => esc(x)]], itens);
+  return tabela(usar.map((k) => [rotuloCampo(k),
+    (x) => valorGenerico(k, x ? x[k] : null)]), itens);
+}
+function cartoesResumo(resumo, maximo) {
+  if (!resumo || typeof resumo !== 'object' || Array.isArray(resumo))
+    return '';
+  const entradas = Object.entries(resumo)
+    .filter((e) => e[1] == null || typeof e[1] !== 'object')
+    .slice(0, maximo || 8);
+  if (!entradas.length) return '';
+  return '<div class="cartoes">' + entradas.map(([k, v]) =>
+    '<div class="cartao"><div class="num" style="font-size:22px">' +
+    valorGenerico(k, v) + '</div><div class="rot">' +
+    esc(rotuloCampo(k)) + '</div></div>').join('') + '</div>';
+}
+function contarValor(v) {
+  if (Array.isArray(v)) return v.length;
+  if (v && typeof v === 'object') return Object.keys(v).length;
+  return v == null ? '—' : v;
+}
+
+// ----- Gráficos SVG sem biblioteca (Dashboard) -----
+function serieGrafico(dados, chavesRotulo, chavesValor, ordenar) {
+  let serie = [];
+  if (Array.isArray(dados)) {
+    serie = dados.map((x) => {
+      if (!x || typeof x !== 'object') return null;
+      const rotulo = chavesRotulo.map((c) => x[c])
+        .find((v) => v != null && v !== '');
+      const bruto = chavesValor.map((c) => x[c])
+        .find((v) => v != null && v !== '');
+      return rotulo == null ? null
+        : { rotulo: String(rotulo), valor: Number(bruto) || 0, bruto: x };
+    }).filter(Boolean);
+  } else if (dados && typeof dados === 'object') {
+    serie = Object.entries(dados).map(([rotulo, v]) => ({
+      rotulo, bruto: v,
+      valor: Number(v && typeof v === 'object'
+        ? chavesValor.map((c) => v[c]).find((n) => n != null) : v) || 0 }));
+  }
+  if (ordenar) serie.sort((a, b) => b.valor - a.valor);
+  return serie;
+}
+function graficoBarras(titulo, serie, formatar) {
+  if (!serie.length) return '';
+  const fmt = formatar || ((v) => String(v));
+  const maximo = Math.max(...serie.map((s) => s.valor), 0);
+  const alturaLinha = 26, largura = 680, rotuloW = 190, valorW = 110;
+  const barraW = largura - rotuloW - valorW;
+  const altura = serie.length * alturaLinha + 8;
+  const linhas = serie.map((s, i) => {
+    const y = 4 + i * alturaLinha;
+    const w = maximo > 0 ? Math.max(2, s.valor / maximo * barraW) : 0;
+    return '<text x="' + (rotuloW - 8) + '" y="' + (y + 15) +
+      '" text-anchor="end" fill="var(--suave)" font-size="12">' +
+      esc(s.rotulo.slice(0, 30)) + '</text>' +
+      '<rect x="' + rotuloW + '" y="' + y + '" width="' + w +
+      '" height="17" rx="4" fill="var(--destaque)"><title>' +
+      esc(s.rotulo) + ': ' + esc(fmt(s.valor)) + '</title></rect>' +
+      '<text x="' + (rotuloW + w + 8) + '" y="' + (y + 15) +
+      '" fill="var(--texto)" font-size="12">' + esc(fmt(s.valor)) +
+      '</text>';
+  }).join('');
+  return '<div class="pacote"><h3 style="margin-top:0">' + esc(titulo) +
+    '</h3><svg viewBox="0 0 ' + largura + ' ' + altura +
+    '" width="100%" role="img" aria-label="' + esc(titulo) + '">' +
+    linhas + '</svg></div>';
+}
+function graficoVendasDia(dados) {
+  const serie = serieGrafico(dados, ['dia', 'data'],
+    ['valor', 'total', 'receita'], false);
+  if (!serie.length) return '';
+  const largura = 720, altura = 230, base = 195, topo = 28;
+  const maximo = Math.max(...serie.map((s) => s.valor), 0);
+  const passo = (largura - 30) / serie.length;
+  const barras = serie.map((s, i) => {
+    const h = maximo > 0 ? s.valor / maximo * (base - topo) : 0;
+    const pedidos = s.bruto && s.bruto.pedidos != null
+      ? ', ' + s.bruto.pedidos + ' pedido(s)' : '';
+    return '<rect x="' + (15 + i * passo + 1) + '" y="' + (base - h) +
+      '" width="' + Math.max(2, passo - 3) + '" height="' + h +
+      '" rx="2" fill="var(--info)"><title>' + esc(s.rotulo) + ': ' +
+      esc(moeda(s.valor)) + esc(pedidos) + '</title></rect>';
+  }).join('');
+  const diaCurto = (d) => {
+    const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + '/' + m[2] : String(d).slice(0, 10);
+  };
+  return '<div class="pacote"><h3 style="margin-top:0">' +
+    'Vendas por dia (últimos 30 dias)</h3>' +
+    '<svg viewBox="0 0 ' + largura + ' ' + altura +
+    '" width="100%" role="img" aria-label="Vendas por dia">' +
+    '<text x="15" y="16" fill="var(--suave)" font-size="12">máx. ' +
+    esc(moeda(maximo)) + ' num dia</text>' + barras +
+    '<line x1="15" y1="' + base + '" x2="' + (largura - 15) +
+    '" y2="' + base + '" stroke="var(--linha)"/>' +
+    '<text x="15" y="' + (base + 18) +
+    '" fill="var(--suave)" font-size="12">' +
+    esc(diaCurto(serie[0].rotulo)) + '</text>' +
+    '<text x="' + (largura - 15) + '" y="' + (base + 18) +
+    '" text-anchor="end" fill="var(--suave)" font-size="12">' +
+    esc(diaCurto(serie[serie.length - 1].rotulo)) + '</text></svg>' +
+    (maximo > 0 ? '' : '<p class="explica">Sem venda registrada no ' +
+      'período: as barras ficam em zero, nada é inventado.</p>') +
+    '</div>';
+}
+function graficosDashboardHtml(g) {
+  if (!g || typeof g !== 'object') return '';
+  const partes = [
+    graficoVendasDia(g.vendas_por_dia),
+    graficoBarras('Produtos por departamento',
+      serieGrafico(g.produtos_por_departamento,
+        ['departamento', 'store_code', 'nome', 'name'],
+        ['produtos', 'total', 'quantidade', 'qtd'], true)),
+    graficoBarras('Pedidos por estado',
+      serieGrafico(g.pedidos_por_estado,
+        ['estado', 'status', 'nome', 'name'],
+        ['pedidos', 'total', 'quantidade', 'qtd'], true)),
+    graficoBarras('Estoque por departamento',
+      serieGrafico(g.estoque_por_departamento,
+        ['departamento', 'store_code', 'nome', 'name'],
+        ['estoque', 'total', 'quantidade', 'qtd'], true)),
+    graficoBarras('Categorias com mais produtos',
+      serieGrafico(g.top_categorias,
+        ['categoria', 'category', 'nome', 'name'],
+        ['produtos', 'total', 'quantidade', 'qtd'], true)),
+  ].filter(Boolean);
+  if (!partes.length) return '';
+  return '<h3>Gráficos (Motos03)</h3>' + partes.join('');
+}
+
+// ----- CRUD genérico escrevendo na origem -----
+// cfg: { tabela, titulo, rotuloNovo, colunas:[[rotulo,fn]], campos:
+// [[campo,rotulo,tipo,{opcoes,obrigatorio,largo,ajuda}]], novo:{},
+// desativar:{campo,valor,rotulo}, somentePreenchidos, normalizar,
+// camposDinamicos, colunasDinamicas }
+// tipo: texto|numero|moeda|percentual|data|datahora|textarea|select|
+// simnao|url|email
+function camposDinamicosDe(registros, reserva) {
+  const chaves = [];
+  for (const r of registros)
+    for (const k of Object.keys(r || {}))
+      if (!chaves.includes(k) &&
+          !['id', 'created_at', 'updated_at', 'dados'].includes(k))
+        chaves.push(k);
+  if (!chaves.length) return reserva || [];
+  return chaves.slice(0, 14).map((k) => {
+    const exemplo = registros.map((r) => r[k])
+      .find((v) => v != null && v !== '');
+    const tipo = typeof exemplo === 'boolean' ? 'simnao'
+      : typeof exemplo === 'number' ? 'numero'
+      : typeof exemplo === 'string' && exemplo.length > 90 ? 'textarea'
+      : /(_at$|date|data)/.test(k) ? 'data'
+      : /(url|link|site)/.test(k) ? 'url'
+      : k.includes('email') ? 'email' : 'texto';
+    return [k, rotuloCampo(k), tipo];
+  });
+}
+async function montarCrud(cfg, prefixo) {
+  const caixa = document.getElementById(prefixo);
+  if (!caixa) return;
+  caixa.innerHTML = '<p class="explica">Carregando ' +
+    esc(cfg.titulo.toLowerCase()) + ' do espelho…</p>';
+  let registros = [];
+  try {
+    const r = await ObjetoTelas.tabela(cfg.tabela);
+    registros = (r.registros || []).map((x) =>
+      cfg.normalizar ? cfg.normalizar(x) : x);
+  } catch (e) {
+    caixa.innerHTML = '<div class="trava">Não consegui ler ' +
+      esc(cfg.tabela) + ' do espelho: ' + esc(e.message) +
+      ' Sincronize na Gestão das Lojas e tente de novo.</div>';
+    return;
+  }
+  const campos = cfg.camposDinamicos
+    ? camposDinamicosDe(registros, cfg.campos) : cfg.campos;
+  const colunas = cfg.colunasDinamicas && registros.length
+    ? Object.keys(registros[0])
+        .filter((k) => !['dados'].includes(k)).slice(0, 6)
+        .map((k) => [rotuloCampo(k), (x) => valorGenerico(k, x[k])])
+    : cfg.colunas;
+  let editando = null;
+  caixa.innerHTML =
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+    '<input id="' + prefixo + '-busca" placeholder="Buscar em ' +
+    esc(cfg.titulo.toLowerCase()) + '..." style="flex:2;min-width:180px">' +
+    '<button class="acao" id="' + prefixo + '-novo">' +
+    esc(cfg.rotuloNovo || 'Novo') + '</button></div>' +
+    '<div id="' + prefixo + '-lista"></div>' +
+    '<div id="' + prefixo + '-form"></div>';
+  const recarregar = async () => {
+    const buscaAtual = document.getElementById(prefixo + '-busca');
+    const textoBusca = buscaAtual ? buscaAtual.value : '';
+    await montarCrud(cfg, prefixo);
+    const novaBusca = document.getElementById(prefixo + '-busca');
+    if (novaBusca && textoBusca) {
+      novaBusca.value = textoBusca;
+      novaBusca.oninput();
+    }
+  };
+  const desativarRegistro = async (registro) => {
+    const dados = Object.assign({}, registro);
+    delete dados.id; delete dados.created_at; delete dados.updated_at;
+    if (dados.dados && typeof dados.dados === 'object')
+      delete dados.dados;
+    dados[cfg.desativar.campo] = cfg.desativar.valor;
+    await ObjetoTelas.registro(cfg.tabela,
+      { acao: 'update', dados, match: { id: registro.id } });
+    Mensagem.ok('Desativado na origem. O registro continua guardado; ' +
+      'reative editando quando quiser.');
+    recarregar();
+  };
+  const excluirRegistro = async (registro) => {
+    if (!confirm('Excluir este registro NA ORIGEM (Motos03)?')) return;
+    try {
+      await ObjetoTelas.registro(cfg.tabela,
+        { acao: 'delete', match: { id: registro.id } });
+      Mensagem.ok('Excluído na origem.');
+      recarregar();
+    } catch (e) {
+      // blog/vídeos/cupons/promoções: origem recusa excluir (422).
+      Mensagem.erro(e.message + (cfg.desativar
+        ? ' Você pode desativar em vez de excluir: o registro sai ' +
+          'do ar e continua guardado.' : ''));
+      if (cfg.desativar && confirm(e.message +
+          '\n\nQuer desativar este registro agora em vez de excluir?')) {
+        try { await desativarRegistro(registro); }
+        catch (e2) { Mensagem.erro(e2.message); }
+      }
+    }
+  };
+  const desenharLista = () => {
+    const busca = document.getElementById(prefixo + '-busca')
+      .value.toLowerCase();
+    const filtrados = registros.filter((r) => !busca ||
+      JSON.stringify(r).toLowerCase().includes(busca));
+    document.getElementById(prefixo + '-lista').innerHTML =
+      '<p>' + filtrados.length + ' registro(s)' +
+      (busca ? ' na busca' : '') + ' · lista do espelho, ' +
+      'salvar/excluir escreve na origem.</p>' +
+      tabela(colunas.concat([['', (r) =>
+        '<button data-crud-editar="' + esc(r.id) + '">Editar</button> ' +
+        (cfg.desativar
+          ? '<button class="secundario" data-crud-desativar="' +
+            esc(r.id) + '">' + esc(cfg.desativar.rotulo || 'Desativar') +
+            '</button> ' : '') +
+        '<button class="secundario" data-crud-excluir="' + esc(r.id) +
+        '">Excluir</button>']]), filtrados);
+    const porId = (id) => registros.find(
+      (r) => String(r.id) === String(id));
+    caixa.querySelectorAll('[data-crud-editar]').forEach((b) => {
+      b.onclick = () => abrirFormulario(porId(b.dataset.crudEditar));
+    });
+    caixa.querySelectorAll('[data-crud-excluir]').forEach((b) => {
+      b.onclick = () => excluirRegistro(porId(b.dataset.crudExcluir));
+    });
+    caixa.querySelectorAll('[data-crud-desativar]').forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm('Desativar este registro na origem?')) return;
+        try { await desativarRegistro(porId(b.dataset.crudDesativar)); }
+        catch (e) { Mensagem.erro(e.message); }
+      };
+    });
+  };
+  const campoHtml = (campo, registro) => {
+    const [nome, rotulo, tipo, opts] = campo;
+    const o = opts || {};
+    const valor = registro ? registro[nome] : undefined;
+    const largo = o.largo || tipo === 'textarea';
+    let controle;
+    if (tipo === 'textarea') {
+      controle = '<textarea data-campo="' + nome + '" rows="5">' +
+        esc(valor == null ? '' : valor) + '</textarea>';
+    } else if (tipo === 'select' || tipo === 'simnao') {
+      let opcoes = tipo === 'simnao'
+        ? [['sim', 'sim'], ['nao', 'não']]
+        : (o.opcoes || []).map((op) =>
+            Array.isArray(op) ? op : [op, String(op).replace(/_/g, ' ')]);
+      const atual = tipo === 'simnao'
+        ? (valor == null || valor === '' ? ''
+          : fmtSimNao(valor) === 'sim' ? 'sim' : 'nao')
+        : (valor == null ? '' : String(valor));
+      if (atual && !opcoes.some((op) => String(op[0]) === atual))
+        opcoes = opcoes.concat([[atual, atual.replace(/_/g, ' ') +
+          ' (atual)']]);
+      controle = '<select data-campo="' + nome + '">' +
+        '<option value="">—</option>' + opcoes.map(([v, rot]) =>
+          '<option value="' + esc(v) + '"' +
+          (String(v) === atual ? ' selected' : '') + '>' + esc(rot) +
+          '</option>').join('') + '</select>';
+    } else {
+      const tipoInput = tipo === 'data' ? 'date'
+        : tipo === 'datahora' ? 'datetime-local'
+        : tipo === 'email' ? 'email' : 'text';
+      let v = valor == null ? '' : String(valor);
+      if (tipo === 'data') v = v.slice(0, 10);
+      if (tipo === 'datahora') v = v.slice(0, 16).replace(' ', 'T');
+      controle = '<input data-campo="' + nome + '" type="' + tipoInput +
+        '"' + (['numero', 'moeda', 'percentual'].includes(tipo)
+          ? ' inputmode="decimal"' : '') +
+        ' value="' + esc(v) + '"' +
+        (o.placeholder ? ' placeholder="' + esc(o.placeholder) + '"' : '') +
+        '>';
+    }
+    return '<label' + (largo ? ' class="largo"' : '') + '>' +
+      esc(rotulo) + (o.obrigatorio ? ' *' : '') + controle +
+      (o.ajuda ? '<small>' + esc(o.ajuda) + '</small>' : '') + '</label>';
+  };
+  const abrirFormulario = (registro) => {
+    editando = registro || null;
+    const base = registro || cfg.novo || {};
+    const caixaForm = document.getElementById(prefixo + '-form');
+    caixaForm.innerHTML = '<h4>' + (registro
+      ? 'Editar registro ' + esc(registro.id) + ' — ' + esc(cfg.titulo)
+      : esc(cfg.rotuloNovo || 'Novo') + ' — ' + esc(cfg.titulo)) +
+      '</h4><form class="grade" id="' + prefixo + '-formulario">' +
+      campos.map((c) => campoHtml(c, base)).join('') +
+      '<div class="largo"><button class="acao">Salvar na origem</button> ' +
+      '<button type="button" class="secundario" id="' + prefixo +
+      '-cancelar">Cancelar</button>' +
+      (registro && cfg.desativar
+        ? ' <button type="button" class="secundario" id="' + prefixo +
+          '-desativar-form">' +
+          esc(cfg.desativar.rotulo || 'Desativar') + '</button>' : '') +
+      (registro
+        ? ' <button type="button" class="secundario" id="' + prefixo +
+          '-excluir-form">Excluir na origem</button>' : '') +
+      '</div></form>';
+    caixaForm.scrollIntoView();
+    document.getElementById(prefixo + '-cancelar').onclick = () => {
+      caixaForm.innerHTML = ''; editando = null;
+    };
+    const btnDesativar = document.getElementById(prefixo + '-desativar-form');
+    if (btnDesativar) btnDesativar.onclick = async () => {
+      if (!confirm('Desativar este registro na origem?')) return;
+      try { await desativarRegistro(editando); }
+      catch (e) { Mensagem.erro(e.message); }
+    };
+    const btnExcluir = document.getElementById(prefixo + '-excluir-form');
+    if (btnExcluir) btnExcluir.onclick = () => excluirRegistro(editando);
+    document.getElementById(prefixo + '-formulario').onsubmit =
+      async (ev) => {
+        ev.preventDefault();
+        try {
+          const dados = Object.assign({}, editando || {});
+          delete dados.id; delete dados.created_at;
+          delete dados.updated_at;
+          if (dados.dados && typeof dados.dados === 'object')
+            delete dados.dados;
+          for (const campo of campos) {
+            const [nome, rotulo, tipo, opts] = campo;
+            const el = caixaForm.querySelector(
+              '[data-campo="' + nome + '"]');
+            const bruto = el ? el.value.trim() : '';
+            if ((opts || {}).obrigatorio && !bruto)
+              throw new Error('Preencha "' + rotulo + '".');
+            if (!bruto) {
+              if (cfg.somentePreenchidos && !editando) delete dados[nome];
+              else dados[nome] = null;
+              continue;
+            }
+            if (['numero', 'moeda', 'percentual'].includes(tipo)) {
+              const n = Number(bruto.replace(/\./g, '')
+                .replace(',', '.'));
+              const simples = Number(bruto.replace(',', '.'));
+              const valor = Number.isFinite(simples) ? simples : n;
+              if (!Number.isFinite(valor))
+                throw new Error('"' + rotulo + '" precisa ser número.');
+              dados[nome] = valor;
+            } else if (tipo === 'simnao') {
+              dados[nome] = bruto === 'sim';
+            } else {
+              dados[nome] = bruto;
+            }
+          }
+          if (cfg.somentePreenchidos)
+            for (const k of Object.keys(dados))
+              if (dados[k] == null) delete dados[k];
+          await ObjetoTelas.registro(cfg.tabela, editando
+            ? { acao: 'update', dados, match: { id: editando.id } }
+            : { acao: 'insert', dados });
+          Mensagem.ok('Salvo na origem (Motos03). A lista foi ' +
+            'relida do espelho atualizado.');
+          recarregar();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+  };
+  document.getElementById(prefixo + '-busca').oninput = desenharLista;
+  document.getElementById(prefixo + '-novo').onclick =
+    () => abrirFormulario(null);
+  desenharLista();
+}
+async function extraTela(buscar, montar) {
+  try { return montar(await buscar()); }
+  catch (e) {
+    return '<div class="trava">Resumo não carregou: ' + esc(e.message) +
+      ' A lista abaixo (espelho) continua utilizável.</div>';
+  }
+}
+const STATUS_CONTEUDO = [['draft', 'rascunho'], ['published', 'publicado'],
+  ['inactive', 'inativo']];
+
+Object.assign(TELAS, {
+  async impostos() {
+    tela().innerHTML = cabecalho('Impostos — Motos03',
+      'Perfis de imposto da loja: alíquota de cada perfil, qual é o ' +
+      'padrão e quantos produtos estão em cada um. Salvar escreve na ' +
+      'origem (tax_profiles).') +
+      '<div id="imp-extra"><p class="explica">Carregando resumo…</p></div>' +
+      '<h3>Perfis de imposto</h3><div id="imp-crud"></div>';
+    document.getElementById('imp-extra').innerHTML =
+      await extraTela(ObjetoTelas.impostos, (r) =>
+        '<div class="cartoes">' +
+        '<div class="cartao"><div class="num">' +
+        contarValor(r.perfis) + '</div><div class="rot">Perfis de ' +
+        'imposto</div></div>' +
+        '<div class="cartao"><div class="num">' +
+        contarValor(r.sem_perfil) + '</div><div class="rot">Produtos ' +
+        'sem perfil</div></div>' +
+        '<div class="cartao"><div class="num" style="font-size:22px">' +
+        moeda(r.imposto_pedidos_total) + '</div><div class="rot">' +
+        'Imposto somado nos pedidos</div></div></div>' +
+        (r.produtos_por_perfil
+          ? '<h3>Produtos por perfil</h3>' +
+            tabelaGenerica(r.produtos_por_perfil) : '') +
+        (Array.isArray(r.sem_perfil) && r.sem_perfil.length
+          ? '<h3>Produtos sem perfil de imposto</h3>' +
+            tabelaGenerica(r.sem_perfil) : ''));
+    await montarCrud({
+      tabela: 'tax_profiles', titulo: 'Perfis de imposto',
+      rotuloNovo: 'Novo perfil',
+      colunas: [['Nome', (x) => '<strong>' + esc(x.name) + '</strong>'],
+        ['Alíquota', (x) => fmtPct(x.rate_percent)],
+        ['Padrão', (x) => fmtSimNao(x.is_default)],
+        ['Observações', (x) => esc(x.notes || '')]],
+      campos: [['name', 'Nome do perfil', 'texto', { obrigatorio: true }],
+        ['rate_percent', 'Alíquota (%)', 'percentual',
+          { obrigatorio: true, placeholder: 'ex.: 8,5' }],
+        ['is_default', 'É o perfil padrão', 'simnao'],
+        ['notes', 'Observações', 'textarea']],
+      novo: { is_default: false },
+    }, 'imp-crud');
+  },
+
+  async custos() {
+    tela().innerHTML = cabecalho('Custos e Margem — Motos03',
+      'Preço, custo e margem de cada produto. Margem negativa aparece ' +
+      'em vermelho. Ajustar o preço escreve na origem; o custo vem ' +
+      'do cadastro do produto.') +
+      '<div id="cus-corpo"><p class="explica">Carregando…</p></div>';
+    let r;
+    try { r = await ObjetoTelas.custos(); }
+    catch (e) {
+      document.getElementById('cus-corpo').innerHTML =
+        '<div class="trava">Não consegui ler custos/margem: ' +
+        esc(e.message) + '</div><p><button class="secundario" ' +
+        'id="cus-gestao">Abrir Gestão das Lojas</button></p>';
+      document.getElementById('cus-gestao').onclick =
+        () => abrir('gestao');
+      return;
+    }
+    const produtos = r.produtos || [];
+    document.getElementById('cus-corpo').innerHTML =
+      cartoesResumo(r.resumo) +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+      '<input id="cus-busca" placeholder="Buscar produto ou ' +
+      'departamento..." style="flex:2;min-width:180px">' +
+      '<select id="cus-ordenar">' +
+      '<option value="margem-asc">Ordenar: menor margem %</option>' +
+      '<option value="margem-desc">Ordenar: maior margem %</option>' +
+      '<option value="nome">Ordenar: nome</option>' +
+      '<option value="preco-desc">Ordenar: maior preço</option>' +
+      '<option value="estoque-asc">Ordenar: menor estoque</option>' +
+      '</select>' +
+      '<button class="acao" id="cus-novo">Novo produto (Gestão)</button>' +
+      '</div><div id="cus-lista"></div><div id="cus-form"></div>' +
+      ((r.fechamentos || []).length
+        ? '<h3>Fechamentos de custo</h3>' +
+          tabelaGenerica(r.fechamentos) : '') +
+      ((r.reavaliacoes || []).length
+        ? '<h3>Reavaliações de estoque</h3>' +
+          tabelaGenerica(r.reavaliacoes) : '');
+    const desenhar = () => {
+      const busca = document.getElementById('cus-busca')
+        .value.toLowerCase();
+      const ordenar = document.getElementById('cus-ordenar').value;
+      const lista = produtos.filter((p) => !busca ||
+        (String(p.nome || '') + ' ' + String(p.departamento || ''))
+          .toLowerCase().includes(busca));
+      const margem = (p) => p.margem_percentual == null
+        ? -1e18 : Number(p.margem_percentual);
+      lista.sort((a, b) => ordenar === 'nome'
+        ? String(a.nome).localeCompare(String(b.nome), 'pt-BR')
+        : ordenar === 'margem-desc' ? margem(b) - margem(a)
+        : ordenar === 'preco-desc'
+          ? Number(b.preco || 0) - Number(a.preco || 0)
+        : ordenar === 'estoque-asc'
+          ? Number(a.estoque ?? 1e18) - Number(b.estoque ?? 1e18)
+        : margem(a) - margem(b));
+      document.getElementById('cus-lista').innerHTML =
+        '<p>' + lista.length + ' produto(s) · ' +
+        lista.filter((p) => Number(p.margem_valor) < 0).length +
+        ' com margem negativa</p>' + tabela([
+          ['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],
+          ['Departamento', (p) => esc(p.departamento || '—')],
+          ['Preço', (p) => moeda(p.preco)],
+          ['Custo', (p) => moeda(p.custo)],
+          ['Margem', (p) => p.margem_valor == null ? '—'
+            : '<span class="estado ' +
+              (Number(p.margem_valor) < 0 ? 'e-erro' : 'e-ok') + '">' +
+              moeda(p.margem_valor) + ' (' +
+              fmtPct(p.margem_percentual) + ')</span>'],
+          ['Estoque', (p) => seloEstoque(
+            p.estoque == null ? null : Number(p.estoque))],
+          ['', (p) => '<button data-cus-preco="' + esc(p.id) +
+            '">Ajustar preço</button>']], lista);
+      document.querySelectorAll('[data-cus-preco]').forEach((b) => {
+        b.onclick = () => {
+          const p = produtos.find(
+            (x) => String(x.id) === b.dataset.cusPreco);
+          const caixa = document.getElementById('cus-form');
+          caixa.innerHTML = '<h4>Ajustar preço — ' + esc(p.nome) +
+            '</h4><p>Preço atual ' + moeda(p.preco) + ' · custo ' +
+            moeda(p.custo) + ' · margem ' + moeda(p.margem_valor) +
+            ' (' + fmtPct(p.margem_percentual) + ')</p>' +
+            '<form class="grade" id="cus-preco-form">' +
+            '<label>Novo preço (R$) <input name="preco" ' +
+            'inputmode="decimal" required value="' +
+            esc(p.preco == null ? '' : String(p.preco).replace('.', ',')) +
+            '"></label><div><button class="acao">' +
+            'Salvar preço na origem</button></div></form>';
+          caixa.scrollIntoView();
+          ligarFormulario('cus-preco-form', async (d) => {
+            const preco = Number(String(d.preco).replace(',', '.'));
+            if (!Number.isFinite(preco) || preco < 0)
+              throw new Error('Informe um preço válido.');
+            await ObjetoTelas.registro('product_items',
+              { acao: 'update', dados: { price: preco },
+                match: { id: p.id } });
+            Mensagem.ok('Preço salvo na origem (vitrine atualiza).');
+            TELAS.custos();
+          });
+        };
+      });
+    };
+    document.getElementById('cus-busca').oninput = desenhar;
+    document.getElementById('cus-ordenar').oninput = desenhar;
+    document.getElementById('cus-novo').onclick = () => abrir('gestao');
+    desenhar();
+  },
+
+  async cupons() {
+    tela().innerHTML = cabecalho('Cupons e Promoções — Motos03',
+      'Cupons de desconto e promoções da loja. Salvar escreve na ' +
+      'origem. Excluir não existe na origem para cupom/promoção: ' +
+      'desative para tirar do ar sem apagar o registro.') +
+      '<h3>Cupons</h3><div id="cup-crud"></div>' +
+      '<h3>Promoções</h3><div id="pro-crud"></div>';
+    await montarCrud({
+      tabela: 'coupons', titulo: 'Cupons', rotuloNovo: 'Novo cupom',
+      somentePreenchidos: true,
+      normalizar: (x) => (x && x.dados && typeof x.dados === 'object' &&
+        !Array.isArray(x.dados)) ? Object.assign({}, x.dados, x) : x,
+      desativar: { campo: 'active', valor: false,
+        rotulo: 'Desativar' },
+      colunas: [['Código', (x) => '<strong>' + esc(x.code) + '</strong>'],
+        ['Tipo', (x) => esc(x.discount_type || '—')],
+        ['Desconto', (x) => x.discount_value == null ? '—'
+          : esc(x.discount_value)],
+        ['Ativo', (x) => fmtSimNao(x.active)],
+        ['Válido até', (x) => fmtData(x.valid_until || x.expires_at)]],
+      campos: [['code', 'Código do cupom', 'texto',
+          { obrigatorio: true, placeholder: 'ex.: BEMVINDO10' }],
+        ['discount_type', 'Tipo de desconto', 'select',
+          { opcoes: [['percentage', 'percentual (%)'],
+            ['fixed', 'valor fixo (R$)']] }],
+        ['discount_value', 'Valor do desconto', 'numero'],
+        ['active', 'Ativo', 'simnao'],
+        ['valid_until', 'Válido até', 'data'],
+        ['description', 'Descrição', 'textarea']],
+      novo: { active: true, discount_type: 'percentage' },
+    }, 'cup-crud');
+    await montarCrud({
+      tabela: 'promotions', titulo: 'Promoções',
+      rotuloNovo: 'Nova promoção',
+      desativar: { campo: 'active', valor: false,
+        rotulo: 'Desativar' },
+      colunas: [['Nome', (x) => '<strong>' + esc(x.name) + '</strong>'],
+        ['Desconto', (x) => esc((x.discount_type || '') + ' ' +
+          (x.discount_value == null ? '' : x.discount_value))],
+        ['Aplica-se a', (x) => esc(x.applies_to || '—')],
+        ['Vigência', (x) => fmtData(x.valid_from) + ' → ' +
+          fmtData(x.valid_until)],
+        ['Ativa', (x) => fmtSimNao(x.active)]],
+      campos: [['name', 'Nome da promoção', 'texto',
+          { obrigatorio: true }],
+        ['description', 'Descrição', 'textarea'],
+        ['discount_type', 'Tipo de desconto', 'select',
+          { opcoes: [['percentage', 'percentual (%)'],
+            ['fixed', 'valor fixo (R$)']] }],
+        ['discount_value', 'Valor do desconto', 'numero'],
+        ['applies_to', 'Aplica-se a', 'texto',
+          { placeholder: 'ex.: toda a loja, categoria, produto' }],
+        ['valid_from', 'Válido de', 'datahora'],
+        ['valid_until', 'Válido até', 'datahora'],
+        ['active', 'Ativa', 'simnao']],
+      novo: { active: true, discount_type: 'percentage' },
+    }, 'pro-crud');
+  },
+
+  async blog() {
+    tela().innerHTML = cabecalho('Blog e Vídeos — Motos03',
+      'Posts do blog e vídeos da loja. Salvar escreve na origem. ' +
+      'Excluir não existe na origem: volte para rascunho para tirar ' +
+      'do ar sem apagar.') +
+      '<h3>Posts do blog</h3><div id="blog-crud"></div>' +
+      '<h3>Vídeos</h3><div id="vid-crud"></div>';
+    await montarCrud({
+      tabela: 'blog_posts', titulo: 'Posts do blog',
+      rotuloNovo: 'Novo post',
+      desativar: { campo: 'status', valor: 'draft',
+        rotulo: 'Voltar a rascunho' },
+      colunas: [['Título', (x) => '<strong>' + esc(x.title) +
+          '</strong><br><small>' + esc(x.slug || '') + '</small>'],
+        ['Categoria', (x) => esc(x.category || '—')],
+        ['Autor', (x) => esc(x.author || '—')],
+        ['Estado', (x) => seloEstado(x.status)]],
+      campos: [['title', 'Título', 'texto', { obrigatorio: true }],
+        ['slug', 'Slug (endereço da página)', 'texto',
+          { placeholder: 'ex.: como-escolher-sua-moto' }],
+        ['category', 'Categoria', 'texto'],
+        ['author', 'Autor', 'texto'],
+        ['status', 'Estado', 'select', { opcoes: STATUS_CONTEUDO }],
+        ['cover_image', 'Imagem de capa (URL)', 'url'],
+        ['excerpt', 'Resumo', 'textarea'],
+        ['content', 'Conteúdo', 'textarea']],
+      novo: { status: 'draft' },
+    }, 'blog-crud');
+    await montarCrud({
+      tabela: 'videos', titulo: 'Vídeos', rotuloNovo: 'Novo vídeo',
+      desativar: { campo: 'status', valor: 'draft',
+        rotulo: 'Voltar a rascunho' },
+      colunas: [['Título', (x) => '<strong>' + esc(x.title) +
+          '</strong>'],
+        ['Vídeo', (x) => x.video_url
+          ? '<a href="' + esc(x.video_url) +
+            '" target="_blank" rel="noopener">abrir</a>' : '—'],
+        ['Ordem', (x) => x.sort_order == null ? '—' : x.sort_order],
+        ['Estado', (x) => seloEstado(x.status)]],
+      campos: [['title', 'Título', 'texto', { obrigatorio: true }],
+        ['video_url', 'Vídeo (URL)', 'url'],
+        ['thumbnail', 'Miniatura (URL)', 'url'],
+        ['sort_order', 'Ordem de exibição', 'numero'],
+        ['status', 'Estado', 'select', { opcoes: STATUS_CONTEUDO }],
+        ['description', 'Descrição', 'textarea']],
+      novo: { status: 'draft', sort_order: 0 },
+    }, 'vid-crud');
+  },
+
+  async seo() {
+    tela().innerHTML = cabecalho('SEO — Motos03',
+      'Título, descrição e palavras-chave que o Google e as redes ' +
+      'sociais leem da loja (chaves seo_* das configurações da ' +
+      'origem). Salvar grava cada chave na origem.') +
+      '<div id="seo-corpo"><p class="explica">Carregando…</p></div>';
+    let registros = [];
+    try {
+      registros = (await ObjetoTelas.tabela('settings')).registros || [];
+    } catch (e) {
+      document.getElementById('seo-corpo').innerHTML =
+        '<div class="trava">Não consegui ler as configurações ' +
+        '(settings) do espelho: ' + esc(e.message) + '</div>';
+      return;
+    }
+    const porChave = {};
+    for (const r of registros) if (r && r.key) porChave[r.key] = r;
+    const camposSeo = [
+      ['seo_titulo', 'Título do site (aparece no Google)', 'texto'],
+      ['seo_descricao', 'Descrição do site (resumo no Google)',
+        'textarea'],
+      ['seo_palavras_chave', 'Palavras-chave (separadas por vírgula)',
+        'texto'],
+      ['seo_imagem_compartilhamento',
+        'Imagem ao compartilhar (URL)', 'url'],
+      ['seo_url_canonica', 'Endereço principal (URL canônica)', 'url'],
+      ['seo_robots', 'Robôs de busca (robots)', 'texto'],
+      ['seo_autor', 'Autor', 'texto'],
+    ];
+    const conhecidas = camposSeo.map((c) => c[0]);
+    for (const chave of Object.keys(porChave).sort())
+      if (chave.startsWith('seo_') && !conhecidas.includes(chave))
+        camposSeo.push([chave, rotuloCampo(chave) + ' (' + chave + ')',
+          String(porChave[chave].value || '').length > 90
+            ? 'textarea' : 'texto']);
+    const valorDe = (chave) => porChave[chave] &&
+      porChave[chave].value != null
+      ? (typeof porChave[chave].value === 'object'
+        ? JSON.stringify(porChave[chave].value)
+        : String(porChave[chave].value)) : '';
+    document.getElementById('seo-corpo').innerHTML =
+      '<div class="pacote"><strong>Prévia no Google</strong>' +
+      '<div id="seo-previa" style="margin-top:8px"></div></div>' +
+      '<form class="grade" id="seo-form">' + camposSeo.map(
+        ([chave, rotulo, tipo]) => '<label' +
+          (tipo === 'textarea' ? ' class="largo"' : '') + '>' +
+          esc(rotulo) + '<small> chave ' + esc(chave) +
+          (porChave[chave] ? ' · já existe na origem'
+            : ' · ainda não existe, será criada') + '</small>' +
+          (tipo === 'textarea'
+            ? '<textarea data-seo="' + chave + '" rows="4">' +
+              esc(valorDe(chave)) + '</textarea>'
+            : '<input data-seo="' + chave + '" value="' +
+              esc(valorDe(chave)) + '">') + '</label>').join('') +
+      '<div class="largo"><button class="acao">' +
+      'Salvar SEO na origem</button></div></form>' +
+      '<p><small>' + registros.length + ' chave(s) de configuração ' +
+      'no espelho; esta tela mexe só nas seo_*.</small></p>';
+    const previa = () => {
+      const titulo = document.querySelector('[data-seo="seo_titulo"]')
+        .value || 'Título do site';
+      const descricao = document
+        .querySelector('[data-seo="seo_descricao"]').value ||
+        'Descrição do site…';
+      const url = document.querySelector('[data-seo="seo_url_canonica"]')
+        .value || 'e-motos.net.br';
+      document.getElementById('seo-previa').innerHTML =
+        '<div style="color:var(--info);font-size:18px">' + esc(titulo) +
+        '</div><div style="color:var(--ok);font-size:13px">' + esc(url) +
+        '</div><div style="color:var(--suave)">' + esc(descricao) +
+        '</div>';
+    };
+    document.querySelectorAll('[data-seo]').forEach((el) => {
+      el.oninput = previa;
+    });
+    previa();
+    document.getElementById('seo-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const erros = [];
+      let salvas = 0;
+      for (const [chave] of camposSeo) {
+        const valor = document.querySelector(
+          '[data-seo="' + chave + '"]').value.trim();
+        if (!porChave[chave] && !valor) continue;
+        if (porChave[chave] && valor === valorDe(chave)) continue;
+        try {
+          await ObjetoTelas.registro('settings', porChave[chave]
+            ? { acao: 'update', dados: { key: chave, value: valor },
+                match: { key: chave } }
+            : { acao: 'insert', dados: { key: chave, value: valor } });
+          salvas++;
+        } catch (e) { erros.push(chave + ': ' + e.message); }
+      }
+      if (erros.length)
+        Mensagem.erro('SEO: ' + salvas + ' chave(s) salva(s). ' +
+          'Erros: ' + erros.join(' | '));
+      else Mensagem.ok(salvas
+        ? 'SEO salvo na origem (' + salvas + ' chave(s)).'
+        : 'Nada mudou: nenhuma chave precisou ser salva.');
+      TELAS.seo();
+    };
+  },
+
+  async indicacoes() {
+    tela().innerHTML = cabecalho('Indicações — Motos03',
+      'Quem indica a loja e ganha comissão: nome, contato, código ' +
+      'de indicação e percentual. Salvar escreve na origem ' +
+      '(referrals).') + '<div id="ind-crud"></div>';
+    await montarCrud({
+      tabela: 'referrals', titulo: 'Indicações',
+      rotuloNovo: 'Nova indicação',
+      desativar: { campo: 'status', valor: 'inactive',
+        rotulo: 'Desativar' },
+      colunas: [['Nome', (x) => '<strong>' + esc(x.name) + '</strong>'],
+        ['Contato', (x) => esc([x.email, x.phone].filter(Boolean)
+          .join(' · ') || '—')],
+        ['Código', (x) => esc(x.code || '—')],
+        ['Comissão', (x) => fmtPct(x.commission_percent)],
+        ['Estado', (x) => seloEstado(x.status)]],
+      campos: [['name', 'Nome', 'texto', { obrigatorio: true }],
+        ['email', 'E-mail', 'email'],
+        ['phone', 'Telefone/WhatsApp', 'texto'],
+        ['code', 'Código de indicação', 'texto'],
+        ['commission_percent', 'Comissão (%)', 'percentual'],
+        ['status', 'Estado', 'select', { opcoes: [
+          ['pending', 'pendente'], ['active', 'ativo'],
+          ['inactive', 'inativo']] }],
+        ['notes', 'Observações', 'textarea']],
+      novo: { status: 'pending' },
+    }, 'ind-crud');
+  },
+
+  async concorrentes() {
+    tela().innerHTML = cabecalho('Concorrentes — Motos03',
+      'Lojas concorrentes acompanhadas, produtos e preços delas e o ' +
+      'histórico de preços coletado. Salvar escreve na origem.') +
+      '<h3>Concorrentes</h3><div id="con-crud"></div>' +
+      '<h3>Produtos dos concorrentes</h3><div id="conp-crud"></div>' +
+      '<h3>Histórico de preços</h3><div id="conh-lista">' +
+      '<p class="explica">Carregando…</p></div>';
+    await montarCrud({
+      tabela: 'competitors', titulo: 'Concorrentes',
+      rotuloNovo: 'Novo concorrente',
+      colunas: [['Nome', (x) => '<strong>' + esc(x.name) + '</strong>'],
+        ['Site', (x) => x.website_url
+          ? '<a href="' + esc(x.website_url) +
+            '" target="_blank" rel="noopener">' + esc(x.website_url) +
+            '</a>' : '—']],
+      campos: [['name', 'Nome do concorrente', 'texto',
+          { obrigatorio: true }],
+        ['website_url', 'Site (URL)', 'url']],
+    }, 'con-crud');
+    await montarCrud({
+      tabela: 'competitor_products',
+      titulo: 'Produtos dos concorrentes',
+      rotuloNovo: 'Novo produto de concorrente',
+      colunas: [['Produto', (x) => '<strong>' +
+          esc(x.product_name) + '</strong>'],
+        ['Concorrente (ID)', (x) => esc(x.competitor_id ?? '—')],
+        ['Preço', (x) => moeda(x.price)],
+        ['Link', (x) => x.url
+          ? '<a href="' + esc(x.url) +
+            '" target="_blank" rel="noopener">abrir</a>' : '—']],
+      campos: [['competitor_id', 'ID do concorrente', 'numero',
+          { obrigatorio: true,
+            ajuda: 'número que aparece ao editar o concorrente acima' }],
+        ['product_name', 'Nome do produto', 'texto',
+          { obrigatorio: true }],
+        ['price', 'Preço (R$)', 'moeda'],
+        ['url', 'Link do produto (URL)', 'url']],
+    }, 'conp-crud');
+    try {
+      const historico = (await ObjetoTelas
+        .tabela('competitor_price_history')).registros || [];
+      document.getElementById('conh-lista').innerHTML =
+        '<p>' + historico.length + ' preço(s) coletado(s). O ' +
+        'histórico nasce das coletas; aqui é só leitura.</p>' +
+        tabelaGenerica(historico.slice(-100).reverse());
+    } catch (e) {
+      document.getElementById('conh-lista').innerHTML =
+        '<div class="trava">Histórico não carregou: ' +
+        esc(e.message) + '</div>';
+    }
+  },
+
+  async prospeccao() {
+    tela().innerHTML = cabecalho('Prospecção — Motos03',
+      'Fornecedores e anúncios/ofertas encontrados para comprar ' +
+      'melhor, com o resumo dos concorrentes. Salvar escreve na ' +
+      'origem (suppliers / supplier_listings).') +
+      '<div id="pros-extra"><p class="explica">Carregando resumo…</p>' +
+      '</div><h3>Fornecedores</h3><div id="pros-forn"></div>' +
+      '<h3>Anúncios/ofertas de fornecedores</h3>' +
+      '<div id="pros-list"></div>';
+    document.getElementById('pros-extra').innerHTML =
+      await extraTela(ObjetoTelas.prospeccao, (r) =>
+        '<div class="cartoes">' +
+        '<div class="cartao"><div class="num">' +
+        contarValor(r.fornecedores) + '</div><div class="rot">' +
+        'Fornecedores</div></div>' +
+        '<div class="cartao"><div class="num">' +
+        contarValor(r.listagens) + '</div><div class="rot">' +
+        'Anúncios/ofertas</div></div></div>' +
+        (r.concorrentes_resumo
+          ? '<h3>Concorrentes (resumo)</h3>' +
+            tabelaGenerica(r.concorrentes_resumo) : ''));
+    await montarCrud({
+      tabela: 'suppliers', titulo: 'Fornecedores',
+      rotuloNovo: 'Novo fornecedor',
+      camposDinamicos: true, colunasDinamicas: true,
+      colunas: [['Nome', (x) => '<strong>' +
+          esc(x.name || x.nome || x.company_name || '—') + '</strong>'],
+        ['Contato', (x) => esc([x.email, x.phone].filter(Boolean)
+          .join(' · ') || '—')],
+        ['Site', (x) => esc(x.website_url || x.website || '—')]],
+      campos: [['name', 'Nome do fornecedor', 'texto',
+          { obrigatorio: true }],
+        ['email', 'E-mail', 'email'],
+        ['phone', 'Telefone/WhatsApp', 'texto'],
+        ['website_url', 'Site (URL)', 'url'],
+        ['notes', 'Observações', 'textarea']],
+    }, 'pros-forn');
+    await montarCrud({
+      tabela: 'supplier_listings',
+      titulo: 'Anúncios/ofertas de fornecedores',
+      rotuloNovo: 'Novo anúncio/oferta',
+      camposDinamicos: true, colunasDinamicas: true,
+      colunas: [['Produto', (x) => '<strong>' +
+          esc(x.product_name || x.title || x.name || '—') + '</strong>'],
+        ['Fornecedor (ID)', (x) => esc(x.supplier_id ?? '—')],
+        ['Preço', (x) => moeda(x.price)],
+        ['Link', (x) => x.url
+          ? '<a href="' + esc(x.url) +
+            '" target="_blank" rel="noopener">abrir</a>' : '—']],
+      campos: [['supplier_id', 'ID do fornecedor', 'numero'],
+        ['product_name', 'Nome do produto', 'texto',
+          { obrigatorio: true }],
+        ['price', 'Preço (R$)', 'moeda'],
+        ['url', 'Link do anúncio (URL)', 'url'],
+        ['notes', 'Observações', 'textarea']],
+    }, 'pros-list');
+  },
+
+  async lembretes() {
+    tela().innerHTML = cabecalho('Lembretes — Motos03',
+      'O que pede atenção: tarefas vencidas e de hoje, pedidos ' +
+      'abertos há muito tempo, estoque baixo e contas vencendo. ' +
+      'Cada bloco leva à tela onde se resolve.') +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+      '<input id="lem-busca" placeholder="Buscar nos lembretes..." ' +
+      'style="flex:2;min-width:180px">' +
+      '<button class="acao" id="lem-nova">Nova tarefa (CRM)</button>' +
+      '</div><div id="lem-corpo"><p class="explica">Carregando…</p>' +
+      '</div>';
+    document.getElementById('lem-nova').onclick =
+      () => abrir('tarefas_crm');
+    let r;
+    try { r = await ObjetoTelas.lembretes(); }
+    catch (e) {
+      document.getElementById('lem-corpo').innerHTML =
+        '<div class="trava">Não consegui ler os lembretes: ' +
+        esc(e.message) + '</div>';
+      return;
+    }
+    const secoes = [
+      ['tarefas_vencidas', 'Tarefas vencidas', 'tarefas_crm',
+        'Abrir Tarefas CRM'],
+      ['tarefas_hoje', 'Tarefas de hoje', 'tarefas_crm',
+        'Abrir Tarefas CRM'],
+      ['tarefas_proximas', 'Próximas tarefas', 'tarefas_crm',
+        'Abrir Tarefas CRM'],
+      ['pedidos_abertos_antigos', 'Pedidos abertos há muito tempo',
+        'erp', 'Abrir ERP'],
+      ['estoque_baixo', 'Estoque baixo', 'produtos',
+        'Abrir Produtos'],
+      ['contas_vencendo', 'Contas vencendo', 'financeiro',
+        'Abrir Financeiro'],
+    ];
+    const desenhar = () => {
+      const busca = document.getElementById('lem-busca')
+        .value.toLowerCase();
+      document.getElementById('lem-corpo').innerHTML = secoes.map(
+        ([chave, titulo, alvo, rotulo]) => {
+          const itens = (Array.isArray(r[chave]) ? r[chave] : [])
+            .filter((x) => !busca ||
+              JSON.stringify(x).toLowerCase().includes(busca));
+          return '<h3>' + esc(titulo) + ' (' + itens.length + ') ' +
+            '<button class="secundario" data-lem-alvo="' + alvo + '">' +
+            esc(rotulo) + '</button></h3>' + tabelaGenerica(itens);
+        }).join('');
+      document.querySelectorAll('[data-lem-alvo]').forEach((b) => {
+        b.onclick = () => abrir(b.dataset.lemAlvo);
+      });
+    };
+    document.getElementById('lem-busca').oninput = desenhar;
+    desenhar();
+  },
+
+  async tarefas_crm() {
+    tela().innerHTML = cabecalho('Tarefas CRM — Motos03',
+      'Tarefas de relacionamento com clientes: o que fazer, para ' +
+      'quando e com quem. Salvar escreve na origem (crm_tasks). ' +
+      'Vencidas e de hoje também aparecem em Lembretes.') +
+      '<div id="tar-crud"></div>';
+    await montarCrud({
+      tabela: 'crm_tasks', titulo: 'Tarefas CRM',
+      rotuloNovo: 'Nova tarefa',
+      colunas: [['Tarefa', (x) => '<strong>' + esc(x.title) +
+          '</strong>'],
+        ['Vencimento', (x) => fmtData(x.due_date)],
+        ['Estado', (x) => seloEstado(x.status)],
+        ['Contato (ID)', (x) => esc(x.contact_id ?? '—')],
+        ['Observações', (x) => esc(x.notes || '')]],
+      campos: [['title', 'Tarefa', 'texto', { obrigatorio: true }],
+        ['due_date', 'Vencimento', 'data'],
+        ['status', 'Estado', 'select', { opcoes: [
+          ['pending', 'pendente'], ['in_progress', 'em andamento'],
+          ['completed', 'concluída'], ['cancelled', 'cancelada']] }],
+        ['contact_id', 'ID do contato (opcional)', 'numero'],
+        ['notes', 'Observações', 'textarea']],
+      novo: { status: 'pending' },
+    }, 'tar-crud');
+  },
+});
+
 const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marketplaces'],
-  ['produtos','Produtos'],['gestao','Gestão das Lojas'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
+  ['produtos','Produtos'],['gestao','Gestão das Lojas'],
+  ['impostos','Impostos'],['custos','Custos e Margem'],['cupons','Cupons e Promoções'],
+  ['blog','Blog e Vídeos'],['seo','SEO'],['indicacoes','Indicações'],
+  ['concorrentes','Concorrentes'],['prospeccao','Prospecção'],['lembretes','Lembretes'],
+  ['tarefas_crm','Tarefas CRM'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
   ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
   ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
 const menu = document.getElementById('menu');
 menu.innerHTML = '<div id="atalhos-menu"></div>' +
-  MENU.map(([id, rot]) => '<button data-tela="' + id + '">' + rot + '</button>').join('');
+  MENU.map(([id, rot]) => (id === 'impostos'
+      ? '<div class="menu-grupo">Motos03</div>'
+      : id === 'crm' ? '<div class="menu-grupo">Operação</div>' : '') +
+    '<button data-tela="' + id + '">' + rot + '</button>').join('');
 async function abrir(id) {
   menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));
   try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }

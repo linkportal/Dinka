@@ -26,6 +26,7 @@ const { criarRelatorio } = require('./relatorio.cjs');
 const { criarGestaoLojas } = require('./gestao-lojas.cjs');
 const { criarGestaoOutrasLojas } = require('./gestao-outras-lojas.cjs');
 const { criarProdutosDia } = require('./produtos-dia.cjs');
+const { criarTelasMotos } = require('./telas-motos.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 const { criarAcesso } = require('./acesso.cjs');
 const { criarBackup } = require('./backup.cjs');
@@ -74,6 +75,7 @@ function montarManipulador() {
   const gestaoLojas = criarGestaoLojas({ sql: sqlNeon });
   const gestaoOutras = criarGestaoOutrasLojas({ sql: sqlNeon });
   const produtosDia = criarProdutosDia({ sql: sqlNeon });
+  const telasMotos = criarTelasMotos({ sql: sqlNeon });
   const backup = criarBackup({ sql: sqlNeon, servico: config.servico,
     versao: config.versao, caminhoBase: '/api/dinka02/backup',
     exigirAdmin: exigirAdminBackup, auditar: auditarBackup,
@@ -117,6 +119,8 @@ function montarManipulador() {
     r = await gestaoOutras.tratar(req, env);
     if (r) return r;
     r = await produtosDia.tratar(req, env);
+    if (r) return r;
+    r = await telasMotos.tratar(req, env);
     if (r) return r;
     r = await dinka02.tratar(req, env);
     if (r) return r;

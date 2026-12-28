@@ -291,8 +291,25 @@ function criarGestaoLojas(deps) {
               'exclusão na origem; edite o registro ou desative-o.');
           const linha = Object.assign({}, dadosLimpos,
             corpo.match && corpo.match.id ? { id: corpo.match.id } : {});
+          if (!linha.id) {
+            // Import é upsert por id e a tabela não gera id sozinha
+            // nesse caminho: próximo id a partir do espelho.
+            await garantirEspelho(env);
+            const mx = await sql(env,
+              `select coalesce(max(origem_id::bigint),0) as m
+                 from espelho_motos where tabela = $1
+                  and origem_id ~ '^[0-9]+$'`, [tabela]).catch(() => [{ m: 0 }]);
+            linha.id = Number(mx[0].m || 0) + 1;
+          }
+          const agora = new Date().toISOString();
+          if (!linha.created_at) linha.created_at = agora;
+          linha.updated_at = agora;
           r = await chamarMotos(env, 'POST', '/api/invoke/admin-backup',
             { action: 'import', payload: { tables: { [tabela]: [linha] } } });
+          const resImp = r && r.results && r.results[tabela];
+          if (resImp && resImp.error)
+            throw erro(502, 'A origem recusou gravar em ' + tabela + ': ' +
+              resImp.error);
         } else {
           r = await chamarMotos(env, 'POST', '/api/dados/' + tabela,
             { acao: corpo.acao, dados: dadosLimpos, match: corpo.match });

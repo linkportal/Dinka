@@ -41,6 +41,7 @@ const worker =
   embutir('gestao-lojas.cjs', '__gestaoLojas', '{ criarGestaoLojas }') +
   embutir('gestao-outras-lojas.cjs', '__gestaoOutras', '{ criarGestaoOutrasLojas }') +
   embutir('produtos-dia.cjs', '__produtosDia', '{ criarProdutosDia }') +
+  embutir('telas-motos.cjs', '__telasMotos', '{ criarTelasMotos }') +
   embutir('dinka02.cjs', '__dinka02', '{ criarDinka02, CONFIG }') +
   'const __config = ' + JSON.stringify(CONFIG) + ';\n' +
   'const __pagina = ' + JSON.stringify(pagina) + ';\n' +
@@ -60,6 +61,7 @@ const worker =
   'const __gestaoLojasApi = __gestaoLojas.criarGestaoLojas({ sql: __neon.sqlNeon });\n' +
   'const __gestaoOutrasApi = __gestaoOutras.criarGestaoOutrasLojas({ sql: __neon.sqlNeon });\n' +
   'const __produtosDiaApi = __produtosDia.criarProdutosDia({ sql: __neon.sqlNeon });\n' +
+  'const __telasMotosApi = __telasMotos.criarTelasMotos({ sql: __neon.sqlNeon });\n' +
   'export default { async fetch(reqOriginal, env) {\n' +
   '  const req = await __acesso.traduzirDesenvolvimento(reqOriginal, env, ["/api/configurar", "/api/modo", "/api/acesso-direto", "/api/dados", "/api/objeto", "/api/dinka02/redefinir-senha", "/api/dinka02/usuarios", "/api/dinka02/trocar-senha"]);\n' +
   '  const caminho = new URL(req.url).pathname;\n' +
@@ -76,6 +78,7 @@ const worker =
   '  r = await __gestaoLojasApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __gestaoOutrasApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __produtosDiaApi.tratar(req, env); if (r) return r;\n' +
+  '  r = await __telasMotosApi.tratar(req, env); if (r) return r;\n' +
   '  r = await __d02.tratar(req, env); if (r) return r;\n' +
   '  r = await __inboxApi.tratar(req, env); if (r) return r;\n' +
   "  if (caminho.startsWith('/api/')) return __api.tratar(req, env);\n" +
