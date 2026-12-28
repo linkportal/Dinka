@@ -23,7 +23,7 @@ copiar código nem marca de ninguém:
 
 ## Telas
 
-Dashboard · Lojas · Marketplaces (assistente de credenciais passo a passo, um campo por vez cifrado) · Produtos · CRM (funil) · ERP
+Dashboard (indicadores do dia, alertas de estoque/aprovação/conta, atalhos rápidos) · Lojas · Marketplaces (assistente de credenciais passo a passo, um campo por vez cifrado) · Produtos (busca/filtro/ordenação, edição em massa preço/estoque, duplicar, importar/exportar CSV, alertas de estoque baixo; Gestão das Lojas com o mesmo escrevendo na origem) · CRM (funil) · ERP
 (pedidos/compras/estoque reais) · **Financeiro** · **Importações** ·
 **Assistente IA** · **Auditoria** (absorvidos do Dinka01 na v0.5.0) ·
 **Vendas e Compras (manual)** (CRUD manual de vendas/compras/categorias/

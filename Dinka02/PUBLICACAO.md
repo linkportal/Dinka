@@ -260,3 +260,56 @@ Fila Casa Prática da semana registrada aguardando aprovação
 - Espelho completo `espelho_motos`: 52 tabelas, 995 registros sincronizados em 5 partes; credencial nunca entra no espelho.
 - CRUD testado ao vivo criar/editar/excluir produto, categoria e contato sem lixo.
 - Admin do Motos03 desativado com redirect /admin* → Dinka02 (reversível, ADMIN_ATIVO); vitrine e-motos.net.br continua vendendo.
+
+## v1.2.0 (27/12/2026) — Uso diário: o que faltava vs Admin Motos03
+
+Comparação com o Admin Motos03 (~45 rotas). Já existia no Dinka02:
+produtos/categorias/variações/SKU/imagens (Gestão, escrevendo na
+origem), pedidos/clientes/compras/financeiro/canais (tabelas da
+Gestão + ERP/CRM/Inbox), cupons/promoções/blog/vídeos/concorrentes/
+indicações/impostos/custos (tabelas espelhadas editáveis na Gestão),
+financeiro, backup, deploy/configurações A–F, marketplaces com
+assistente de credenciais. Faltava a camada de uso diário:
+
+- **Dashboard de indicadores** (`GET /api/dinka02/dashboard`):
+  produtos ativos/total, sem estoque + estoque baixo, valor em
+  estoque, pedidos abertos, vendas/comissão registradas 7/30 dias,
+  a receber/pagar, financeiro do mês, publicações aguardando,
+  conversas abertas, canais vinculados; bloco "Precisa de atenção",
+  estoque crítico (10 menores) e **atalhos rápidos**. Número sem
+  registro = —, nada inventado.
+- **Produtos** (catálogo unificado): busca por texto, filtro
+  fonte/categoria/ativo/estoque (alerta/sem/baixo/com/sem-info),
+  ordenação nome/preço/estoque/recentes, seleção com **edição em
+  massa** (preço %, preço fixo, estoque fixo/somar, categoria,
+  ativar/desativar — `POST /api/dinka02/produtos-dia/massa`),
+  **duplicar** (cópia inativa, fonte manual), **exportar CSV**
+  filtrado e **importar CSV** (`id;nome;categoria;preco;comissao;
+  fonte;estoque;ativo;link_checkout;condicao`, atualiza por id ou
+  nome+fonte sem duplicar), selos de alerta de estoque.
+  Aviso na tela: massa no catálogo; produto sincronizado volta ao
+  valor da origem na próxima sincronização — vitrine se ajusta na
+  Gestão das Lojas.
+- **Gestão das Lojas (Motos03)**: mesmos filtros/ordenação/alertas
+  sobre a lista da origem, seleção + massa **na origem** (preço %/
+  fixo, estoque fixo/somar, ativar/desativar, até 100, um a um com
+  progresso e erros nomeados), duplicar como rascunho (sem
+  variações/SKU), exportar CSV filtrado e importar CSV na origem
+  (id atualiza nome/preço/estoque; sem id cria rascunho; até 100).
+- **Gestão Kaiross01/Logzz02/InvistaTop01**: busca, filtro de
+  estoque, ordenação, alertas, seleção + massa na origem com o
+  campo certo de cada loja (Kaiross centavos, Logzz preco/estoque,
+  Invista total_value; estoque em massa de imóvel recusado com
+  motivo), duplicar inativo e exportar CSV.
+
+Ainda falta (próximas rodadas, não fingido): telas próprias de
+impostos, custos/margem, prospecção de fornecedores, cupons/
+promoções/blog/vídeos/SEO/indicações/posts/concorrentes (hoje só
+tabela genérica na Gestão), lembretes de cliente, tarefas CRM com
+tela própria e gráficos no dashboard. Testes: 19 novos
+(`test/teste-produtos-dia.cjs`) + suíte completa verde (inclusive
+`teste-generica`, que comparava versão fixa 1.0.0 e já estava
+vermelho na 1.1.0 — agora compara com o package.json).
+Republicar: `node ferramentas/gerar-worker.cjs &&
+node ferramentas/publicar.cjs` (preserva secrets/bindings; a
+verificação confere dashboard/produtos-dia ao vivo, só leitura).

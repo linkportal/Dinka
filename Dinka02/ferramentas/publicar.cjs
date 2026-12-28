@@ -357,6 +357,36 @@ async function principal() {
     (r.dados.lojas || []).map((l) => l.loja +
       ':binding=' + l.binding_presente +
       '/token=' + l.token_configurado).join(' '));
+  // v1.2.0 uso diário: dashboard de indicadores e produtos com
+  // busca/filtro/alertas (só leitura na verificação; massa/duplicar/
+  // importar não rodam aqui para não deixar lixo no catálogo).
+  r = await chamar('GET', '/api/dinka02/dashboard');
+  console.log('dashboard ao vivo: HTTP ' + r.status +
+    ' produtos=' + (r.dados.produtos && r.dados.produtos.total) +
+    ' ativos=' + (r.dados.produtos && r.dados.produtos.ativos) +
+    ' sem_estoque=' + (r.dados.produtos && r.dados.produtos.sem_estoque) +
+    ' estoque_baixo=' + (r.dados.produtos && r.dados.produtos.estoque_baixo) +
+    ' pedidos_abertos=' + (r.dados.pedidos && r.dados.pedidos.abertos) +
+    ' aguardando_aprovacao=' +
+    (r.dados.publicacoes && r.dados.publicacoes.aguardando));
+  if (r.status !== 200 || !r.dados.produtos ||
+      !(r.dados.produtos.total > 0))
+    throw new Error('dashboard v1.2.0 sem indicadores');
+  r = await chamar('GET',
+    '/api/dinka02/produtos-dia?estoque=alerta&ordenar=estoque-asc&limite=5');
+  console.log('produtos-dia alerta ao vivo: HTTP ' + r.status +
+    ' em_alerta=' + r.dados.total +
+    ' catalogo=' + r.dados.total_catalogo +
+    ' fontes=' + JSON.stringify(r.dados.fontes));
+  if (r.status !== 200 || !r.dados.alertas)
+    throw new Error('produtos-dia v1.2.0 sem alertas');
+  const semTokenDia = await fetch(url + '/api/dinka02/dashboard');
+  console.log('dashboard sem token (esperado 401): HTTP ' +
+    semTokenDia.status);
+  console.log('página contém uso diário v1.2.0: ' +
+    ['Atalhos rápidos', 'Edição em massa', 'Exportar CSV (filtrados)',
+     'Estoque em alerta', 'gl-massa-aplicar', 'glo-massa-aplicar']
+      .map((x) => x + '=' + pagina.includes(x)).join(' · '));
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);
 

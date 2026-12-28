@@ -62,7 +62,7 @@
 <header>
   <h1>Dinka02</h1>
   <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v1.1.0</span>
+  <span class="selo" id="selo-versao">v1.2.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
@@ -401,28 +401,183 @@ function precisaToken(titulo, e) {
     '<div class="trava">Cole o token Admin na tela Admin. (' + esc(e.message) + ')</div>';
 }
 
+// ===== Uso diário v1.2.0: dashboard de indicadores, produtos com
+// busca/filtro/ordenação, edição em massa, duplicar, CSV e alertas
+// de estoque baixo (api/produtos-dia.cjs). Atalhos rápidos ligam
+// direto na tela certa, já com o filtro aplicado quando faz sentido.
+const ObjetoDia = {
+  dashboard: () => Transporte.chamar('/api/dinka02/dashboard'),
+  produtos: (qs) => Transporte.chamar('/api/dinka02/produtos-dia?' + qs),
+  massa: (ids, acao, valor) => Transporte.chamar(
+    '/api/dinka02/produtos-dia/massa',
+    { method: 'POST', body: JSON.stringify({ ids, acao, valor }) }),
+  duplicar: (id) => Transporte.chamar(
+    '/api/dinka02/produtos-dia/' + id + '/duplicar',
+    { method: 'POST', body: '{}' }),
+  importarCsv: (csv) => Transporte.chamar(
+    '/api/dinka02/produtos-dia/importar-csv',
+    { method: 'POST', body: JSON.stringify({ csv }) }),
+};
+function estoqueProdutoDia(p) {
+  const d = p.dados || {};
+  const v = p.estoque != null ? p.estoque
+    : (d.stock != null ? d.stock : d.estoque);
+  return v == null || v === '' ? null : Number(v);
+}
+function seloEstoque(estoque, limite) {
+  const lim = limite == null ? 5 : limite;
+  if (estoque == null) return '<span class="estado e-neutro">sem info</span>';
+  if (estoque <= 0) return '<span class="estado e-erro">sem estoque</span>';
+  if (estoque <= lim)
+    return '<span class="estado e-espera">baixo: ' + estoque + '</span>';
+  return esc(estoque);
+}
+function csvProdutosDia(produtos) {
+  const escapar = (v) => {
+    const s = v == null ? '' : String(v);
+    return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const dec = (v) => v == null || v === '' ? '' :
+    String(Math.round(Number(v) * 100) / 100).replace('.', ',');
+  const linhas = ['id;nome;categoria;preco;comissao;fonte;estoque;' +
+    'ativo;link_checkout;condicao'];
+  for (const p of produtos) {
+    const est = estoqueProdutoDia(p);
+    linhas.push([p.id, p.nome, p.categoria || '', dec(p.preco),
+      dec(p.comissao), p.fonte || '', est == null ? '' : est,
+      p.ativo ? 'sim' : 'nao', p.link_checkout || '', p.condicao || '']
+      .map(escapar).join(';'));
+  }
+  return linhas.join('\r\n') + '\r\n';
+}
+function atalhosRapidosHtml() {
+  const atalhos = [
+    ['gestao', 'Gestão das Lojas (preço/estoque na origem)'],
+    ['produtos', 'Produtos e alertas de estoque'],
+    ['erp', 'Pedidos e estoque (ERP)'],
+    ['inbox', 'Inbox / WhatsApp'],
+    ['orquestrador', 'Aprovar publicações'],
+    ['marketplaces', 'Marketplaces e anúncios'],
+    ['relatorio', 'Relatório semanal'],
+    ['financeiro', 'Financeiro'],
+    ['backup', 'Backup'],
+  ];
+  return '<h3>Atalhos rápidos</h3><p>' + atalhos.map(([id, rot]) =>
+    '<button class="secundario" data-atalho-rapido="' + id + '">' +
+    esc(rot) + '</button>').join(' ') + '</p>';
+}
+function ligarAtalhosRapidos() {
+  document.querySelectorAll('[data-atalho-rapido]').forEach((b) => {
+    b.onclick = () => abrir(b.dataset.atalhoRapido);
+  });
+}
+
 const TELAS = {
   async dashboard() {
-    const [lojas, canais, produtos, pubs] = await Promise.all([
-      ObjetoLojas.listar(), ObjetoCanais.listar(), ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);
-    const aguardando = pubs.filter((p) => p.estado === 'aguardando_aprovacao').length;
-    const vinculados = canais.filter((c) => c.estado === 'vinculado').length;
+    let d = null;
+    try { d = await ObjetoDia.dashboard(); } catch (e) { d = null; }
+    if (!d) {
+      // Demonstração local/sem Admin: contagens do que a tela lê.
+      const [lojas, canais, produtos, pubs] = await Promise.all([
+        ObjetoLojas.listar(), ObjetoCanais.listar(),
+        ObjetoProdutos.listar(), ObjetoPublicacoes.listar()]);
+      d = { produtos: { total: produtos.length,
+          ativos: produtos.filter((p) => p.ativo).length,
+          sem_preco: produtos.filter((p) => p.ativo && p.preco == null).length,
+          sem_estoque: 0, estoque_baixo: 0, valor_estoque: 0 },
+        estoque_critico: [], pedidos: null, contas: null,
+        financeiro_mes: null,
+        publicacoes: { aguardando: pubs.filter((p) =>
+          p.estado === 'aguardando_aprovacao').length },
+        inbox: null,
+        canais: { total: canais.length,
+          vinculados: canais.filter((c) => c.estado === 'vinculado').length,
+          a_criar: canais.filter((c) => c.estado === 'a_criar').length },
+        lojas: lojas.length };
+    }
+    const cartao = (rot, num, telaAlvo) =>
+      '<div class="cartao"' + (telaAlvo
+        ? ' data-atalho-rapido="' + telaAlvo + '" style="cursor:pointer"'
+        : '') + '><div class="num">' + num + '</div><div class="rot">' +
+      rot + '</div></div>';
+    const p = d.produtos || {};
+    const alertas = [];
+    if (p.sem_estoque) alertas.push(p.sem_estoque +
+      ' produto(s) sem estoque');
+    if (p.estoque_baixo) alertas.push(p.estoque_baixo +
+      ' com estoque baixo (até ' + (d.limite_baixo ?? 5) + ')');
+    if (p.sem_preco) alertas.push(p.sem_preco +
+      ' produto(s) ativo(s) sem preço verificado');
+    if (d.publicacoes && d.publicacoes.aguardando)
+      alertas.push(d.publicacoes.aguardando +
+        ' publicação(ões) aguardando a sua aprovação');
+    if (d.inbox && d.inbox.conversas_abertas)
+      alertas.push(d.inbox.conversas_abertas + ' conversa(s) aberta(s)' +
+        (d.inbox.nao_lidas ? ' (' + d.inbox.nao_lidas + ' não lidas)' : ''));
+    if (d.contas && d.contas.vencidas)
+      alertas.push(d.contas.vencidas + ' conta(s) vencida(s) em aberto');
     tela().innerHTML = cabecalho('Dashboard',
-      'Suas lojas, canais e publicações num lugar só. O Dinka02 orquestra: ' +
-      'promove os produtos das suas lojas, prepara a publicação uma vez e adapta para cada canal.') +
-      '<div class="trava"><strong>Trava de segurança:</strong> nada é postado sem a sua aprovação. ' +
-      'Mesmo aprovado, o sistema só prepara o pacote de cada canal — postar exige canal vinculado e aprovação por canal.</div>' +
+      'Indicadores do dia das suas lojas num lugar só. Número sem ' +
+      'registro aparece como —: nada é inventado. Clique num cartão ' +
+      'para ir à tela.') +
+      (alertas.length
+        ? '<div class="trava"><strong>Precisa de atenção:</strong> ' +
+          alertas.map(esc).join(' · ') +
+          '. <button class="secundario" id="dash-ver-estoque">' +
+          'Ver produtos em alerta</button></div>'
+        : '<div class="trava"><strong>Sem alerta agora:</strong> ' +
+          'estoque, aprovações e contas em dia pelo que está ' +
+          'registrado. Nada é postado sem a sua aprovação.</div>') +
       '<div class="cartoes">' +
-      [['Lojas orquestradas', lojas.length], ['Canais cadastrados', canais.length],
-       ['Canais vinculados', vinculados], ['Produtos ativos', produtos.filter((p) => p.ativo).length],
-       ['Publicações aguardando aprovação', aguardando],
-       ['Redes Casa Prática a criar', canais.filter((c) => c.estado === 'a_criar').length]]
-        .map(([rot, num]) => '<div class="cartao"><div class="num">' + num + '</div><div class="rot">' + rot + '</div></div>').join('') +
-      '</div><h3>Próximos passos</h3><ol>' +
-      '<li>Criar o banco Neon próprio do Dinka02 e preencher Configurações A–F (Admin).</li>' +
-      '<li>Criar as contas Casa Prática com seus dados (clique seu) e aquecer sem link de venda.</li>' +
-      '<li>Aprovar a publicação teste já preparada no Orquestrador.</li>' +
-      '<li>Cadastrar os endereços reais dos sites Wix 2, 3 e 4 em Canais.</li></ol>';
+      cartao('Produtos ativos / total',
+        (p.ativos ?? '—') + ' / ' + (p.total ?? '—'), 'produtos') +
+      cartao('Sem estoque + estoque baixo',
+        (p.sem_estoque ?? 0) + ' + ' + (p.estoque_baixo ?? 0), 'produtos') +
+      cartao('Valor em estoque (preço × estoque)',
+        moeda(p.valor_estoque), 'produtos') +
+      cartao('Pedidos abertos',
+        d.pedidos ? d.pedidos.abertos : '—', 'erp') +
+      cartao('Vendas registradas (7 dias)',
+        d.pedidos ? moeda(d.pedidos.valor_semana) : '—', 'relatorio') +
+      cartao('Vendas registradas (30 dias)',
+        d.pedidos ? moeda(d.pedidos.valor_30d) : '—', 'relatorio') +
+      cartao('Comissão registrada (30 dias)',
+        d.pedidos ? moeda(d.pedidos.comissao_30d) : '—', 'relatorio') +
+      cartao('A receber / a pagar (aberto)',
+        d.contas ? moeda(d.contas.a_receber) + ' / ' +
+          moeda(d.contas.a_pagar) : '—', 'erp') +
+      cartao('Financeiro do mês (receitas − despesas pagas)',
+        d.financeiro_mes ? moeda(d.financeiro_mes.receitas_mes -
+          d.financeiro_mes.despesas_mes) : '—', 'financeiro') +
+      cartao('Publicações aguardando aprovação',
+        d.publicacoes ? d.publicacoes.aguardando : '—', 'orquestrador') +
+      cartao('Conversas abertas no Inbox',
+        d.inbox ? d.inbox.conversas_abertas : '—', 'inbox') +
+      cartao('Canais vinculados / cadastrados',
+        d.canais ? d.canais.vinculados + ' / ' + d.canais.total : '—',
+        'canais') +
+      cartao('Lojas orquestradas', d.lojas ?? '—', 'lojas') +
+      '</div>' +
+      atalhosRapidosHtml() +
+      ((d.estoque_critico || []).length
+        ? '<h3>Estoque crítico (menor primeiro)</h3>' + tabela([
+            ['Produto', (x) => '<strong>' + esc(x.nome) + '</strong>'],
+            ['Fonte', (x) => esc(x.fonte)],
+            ['Preço', (x) => moeda(x.preco)],
+            ['Estoque', (x) => seloEstoque(x.estoque, d.limite_baixo)]],
+            d.estoque_critico)
+        : '') +
+      (p.por_fonte
+        ? '<p><small>Produtos por fonte: ' +
+          Object.entries(p.por_fonte).map(([f, n]) =>
+            esc(f) + ': ' + n).join(' · ') + '</small></p>'
+        : '');
+    ligarAtalhosRapidos();
+    const btnEstoque = document.getElementById('dash-ver-estoque');
+    if (btnEstoque) btnEstoque.onclick = () => {
+      sessionStorage.setItem('prod_estoque', 'alerta');
+      abrir('produtos');
+    };
   },
 
   async lojas() {
@@ -755,36 +910,111 @@ const TELAS = {
     }
   },
   async produtos() {
-    const [todosProdutos, lojasP, categoriasP] = await Promise.all([
-      ObjetoProdutos.listar(), ObjetoLojas.listar(), carregar('categorias')]);
-    const fLoja = sessionStorage.getItem('filtro_loja') || '';
-    const fCat = sessionStorage.getItem('filtro_categoria') || '';
-    const nomeLoja = (id) => (lojasP.find((l) => l.id === id) || {}).nome || '';
-    const produtos = todosProdutos.filter((x) =>
-      (!fLoja || nomeLoja(x.loja_id) === fLoja || x.fonte === fLoja) &&
-      (!fCat || x.categoria === fCat));
-    const catsUnicas = [...new Set(todosProdutos.map((x) => x.categoria).filter(Boolean))].sort();
+    const estado = {
+      busca: sessionStorage.getItem('prod_busca') || '',
+      fonte: sessionStorage.getItem('prod_fonte') || '',
+      categoria: sessionStorage.getItem('prod_categoria') || '',
+      ativo: sessionStorage.getItem('prod_ativo') || '',
+      estoque: sessionStorage.getItem('prod_estoque') || '',
+      ordenar: sessionStorage.getItem('prod_ordenar') || 'nome',
+    };
+    const qs = new URLSearchParams(Object.assign({}, estado,
+      { limite: '2000' })).toString();
+    let dados = null;
+    try { dados = await ObjetoDia.produtos(qs); } catch (e) { dados = null; }
+    let produtos; let alertas; let fontes; let categorias;
+    const [lojasP, categoriasP] = await Promise.all([
+      ObjetoLojas.listar(), carregar('categorias')]);
+    if (dados) {
+      produtos = dados.produtos; alertas = dados.alertas;
+      fontes = dados.fontes; categorias = dados.categorias;
+    } else {
+      // Demonstração local: filtra no navegador o que já foi lido.
+      const todos = await ObjetoProdutos.listar();
+      fontes = [...new Set(todos.map((x) => x.fonte).filter(Boolean))].sort();
+      categorias = [...new Set(todos.map((x) =>
+        x.categoria).filter(Boolean))].sort();
+      produtos = todos.filter((x) =>
+        (!estado.busca || String(x.nome).toLowerCase()
+          .includes(estado.busca.toLowerCase())) &&
+        (!estado.fonte || x.fonte === estado.fonte) &&
+        (!estado.categoria || x.categoria === estado.categoria));
+      alertas = { total: todos.length,
+        ativos: todos.filter((x) => x.ativo).length,
+        sem_estoque: 0, estoque_baixo: 0,
+        sem_preco: todos.filter((x) => x.ativo && x.preco == null).length };
+    }
+    const nomeLoja = (id) =>
+      (lojasP.find((l) => l.id === id) || {}).nome || '';
+    const opcoes = (valores, atual, rotuloVazio) =>
+      '<option value="">' + rotuloVazio + '</option>' + valores.map((v) => {
+        const [valor, rot] = Array.isArray(v) ? v : [v, v];
+        return '<option value="' + esc(valor) + '"' +
+          (atual === valor ? ' selected' : '') + '>' + esc(rot) + '</option>';
+      }).join('');
     tela().innerHTML = cabecalho('Produtos',
-      'Produtos promovidos das suas lojas e das fontes (Logzz, fornecedores). Preço e comissão só entram quando verificados no checkout/conta.') +
+      'Catálogo unificado das suas lojas e fontes. Busca, filtro, ' +
+      'ordenação, seleção para edição em massa, duplicar e CSV. ' +
+      'Preço/comissão só quando verificados. Editar aqui vale no ' +
+      'Dinka02; produto sincronizado volta ao valor da origem na ' +
+      'próxima sincronização — para valer na vitrine, use a Gestão ' +
+      'das Lojas.') +
       '<p><button class="acao" id="sincronizar">Sincronizar produtos e categorias de todas as lojas</button> ' +
-      '<small>Motos03, Kaiross01, Logzz02 e InvistaTop01. Exige token Admin (tela Admin).</small></p>' +
-      '<p><strong>' + todosProdutos.length + ' produtos, ' + categoriasP.length + ' categorias</strong> ' +
-      '(' + lojasP.map((l) => l.nome + ': ' + todosProdutos.filter((x) => x.loja_id === l.id).length).join(' · ') + ')</p>' +
-      '<div class="linha"><select id="filtro-loja"><option value="">Todas as lojas</option>' +
-      lojasP.map((l) => '<option' + (fLoja === l.nome ? ' selected' : '') + '>' + esc(l.nome) + '</option>').join('') + '</select>' +
-      '<select id="filtro-categoria"><option value="">Todas as categorias</option>' +
-      catsUnicas.map((c) => '<option' + (fCat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
-      '<h3>Categorias por loja/departamento</h3>' + tabela([
+      '<button class="secundario" id="prod-exportar">Exportar CSV (filtrados)</button> ' +
+      '<label class="secundario" style="display:inline-block;padding:8px 12px;border:1px solid var(--linha);border-radius:8px;cursor:pointer">' +
+      'Importar CSV<input type="file" id="prod-importar" accept=".csv,text/csv" hidden></label> ' +
+      '<small>CSV: id;nome;categoria;preco;comissao;fonte;estoque;ativo;link_checkout;condicao — ' +
+      'reimportar atualiza por id ou nome+fonte, sem duplicar.</small></p>' +
+      '<p><strong>' + alertas.total + ' produtos (' + alertas.ativos +
+      ' ativos)</strong> · ' +
+      '<span class="estado e-erro">' + alertas.sem_estoque +
+      ' sem estoque</span> <span class="estado e-espera">' +
+      alertas.estoque_baixo + ' estoque baixo</span> ' +
+      alertas.sem_preco + ' ativo(s) sem preço · mostrando ' +
+      produtos.length + ' filtrado(s)</p>' +
+      '<div class="linha" style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<input id="prod-busca" placeholder="Buscar por nome, categoria, fonte..." value="' +
+      esc(estado.busca) + '" style="flex:2;min-width:200px">' +
+      '<select id="prod-fonte">' + opcoes(fontes, estado.fonte, 'Todas as fontes') + '</select>' +
+      '<select id="prod-categoria">' + opcoes(categorias, estado.categoria, 'Todas as categorias') + '</select>' +
+      '<select id="prod-ativo">' + opcoes([['sim', 'Só ativos'], ['nao', 'Só inativos']], estado.ativo, 'Ativos e inativos') + '</select>' +
+      '<select id="prod-estoque">' + opcoes([['alerta', 'Estoque em alerta'], ['sem', 'Sem estoque'], ['baixo', 'Estoque baixo'], ['com', 'Com estoque'], ['sem-info', 'Sem info de estoque']], estado.estoque, 'Qualquer estoque') + '</select>' +
+      '<select id="prod-ordenar">' + opcoes([['nome', 'Ordenar: nome'], ['preco-asc', 'Preço: menor'], ['preco-desc', 'Preço: maior'], ['estoque-asc', 'Estoque: menor'], ['estoque-desc', 'Estoque: maior'], ['recentes', 'Mais recentes']], estado.ordenar, 'Ordenar: nome') + '</select>' +
+      '<button class="secundario" id="prod-limpar">Limpar filtros</button></div>' +
+      '<div class="trava"><strong>Edição em massa</strong> nos ' +
+      'selecionados (<span id="prod-selecionados">0</span>): ' +
+      '<select id="massa-acao">' +
+      '<option value="preco_percentual">Preço: ajustar % (ex.: 10 ou -5)</option>' +
+      '<option value="preco_fixo">Preço: valor fixo</option>' +
+      '<option value="estoque_fixo">Estoque: valor fixo</option>' +
+      '<option value="estoque_somar">Estoque: somar (pode ser negativo)</option>' +
+      '<option value="categoria">Categoria</option>' +
+      '<option value="ativar">Ativar</option>' +
+      '<option value="desativar">Desativar</option></select> ' +
+      '<input id="massa-valor" placeholder="valor" style="width:140px;display:inline-block"> ' +
+      '<button class="acao" id="massa-aplicar">Aplicar nos selecionados</button></div>' +
+      tabela([
+        ['<input type="checkbox" id="prod-todos">', (p) =>
+          '<input type="checkbox" class="prod-sel" value="' + p.id + '">'],
+        ['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>' +
+          (p.ativo ? '' : ' <span class="estado e-neutro">inativo</span>')],
+        ['Categoria', (p) => esc(p.categoria || '—')],
+        ['Preço', (p) => moeda(p.preco)],
+        ['Comissão', (p) => moeda(p.comissao)],
+        ['Estoque', (p) => seloEstoque(estoqueProdutoDia(p))],
+        ['Fonte', (p) => esc(p.fonte || nomeLoja(p.loja_id))],
+        ['Condição', (p) => esc(p.condicao)],
+        ['Checkout', (p) => p.link_checkout
+          ? '<a href="' + esc(p.link_checkout) +
+            '" target="_blank" rel="noopener">abrir</a>' : '—'],
+        ['Ações', (p) => '<button class="secundario" data-duplicar="' +
+          p.id + '">Duplicar</button>'],
+      ], produtos) +
+      '<h3>Categorias por loja/departamento (' + categoriasP.length +
+      ')</h3>' + tabela([
         ['Categoria', (c) => '<strong>' + esc(c.nome) + '</strong>'],
         ['Loja', (c) => esc(nomeLoja(c.loja_id) || c.fonte)],
-        ['Departamento', (c) => esc(c.departamento || '—')],
-        ['Produtos', (c) => todosProdutos.filter((x) => x.categoria === c.nome).length]], categoriasP) +
-      '<h3>Produtos' + (fLoja || fCat ? ' (filtrados: ' + produtos.length + ')' : '') + '</h3>' +
-      tabela([['Produto', (p) => '<strong>' + esc(p.nome) + '</strong>'],
-        ['Categoria', (p) => esc(p.categoria)], ['Preço', (p) => moeda(p.preco)],
-        ['Comissão', (p) => moeda(p.comissao)], ['Fonte', (p) => esc(p.fonte)],
-        ['Condição', (p) => esc(p.condicao)],
-        ['Checkout', (p) => p.link_checkout ? '<a href="' + esc(p.link_checkout) + '" target="_blank" rel="noopener">abrir</a>' : '—']], produtos) +
+        ['Departamento', (c) => esc(c.departamento || '—')]], categoriasP) +
       '<h3>Cadastrar produto</h3><form class="grade" id="f-produto">' +
       '<label>Nome<input name="nome" required></label><label>Categoria<input name="categoria"></label>' +
       '<label>Preço verificado<input name="preco" type="number" step="0.01"></label>' +
@@ -793,14 +1023,94 @@ const TELAS = {
       '<label>Link do checkout<input name="link_checkout"></label>' +
       '<label>Condição<input name="condicao" placeholder="frete grátis, paga na entrega"></label>' +
       '<div><button class="acao">Salvar produto</button></div></form>';
+    const guardar = (chave, valor) => {
+      sessionStorage.setItem('prod_' + chave, valor); TELAS.produtos();
+    };
+    let temporizador = null;
+    document.getElementById('prod-busca').oninput = (e) => {
+      clearTimeout(temporizador);
+      const valor = e.target.value;
+      temporizador = setTimeout(() => guardar('busca', valor), 450);
+    };
+    for (const chave of ['fonte', 'categoria', 'ativo', 'estoque', 'ordenar'])
+      document.getElementById('prod-' + chave).onchange = (e) =>
+        guardar(chave, e.target.value);
+    document.getElementById('prod-limpar').onclick = () => {
+      for (const chave of ['busca', 'fonte', 'categoria', 'ativo',
+        'estoque', 'ordenar'])
+        sessionStorage.removeItem('prod_' + chave);
+      TELAS.produtos();
+    };
+    const selecionados = () =>
+      [...document.querySelectorAll('.prod-sel:checked')]
+        .map((c) => Number(c.value));
+    const atualizarContagem = () => {
+      document.getElementById('prod-selecionados').textContent =
+        selecionados().length;
+    };
+    document.querySelectorAll('.prod-sel').forEach((c) => {
+      c.onchange = atualizarContagem;
+    });
+    const todos = document.getElementById('prod-todos');
+    if (todos) todos.onchange = () => {
+      document.querySelectorAll('.prod-sel').forEach((c) => {
+        c.checked = todos.checked;
+      });
+      atualizarContagem();
+    };
+    document.getElementById('massa-aplicar').onclick = async () => {
+      const ids = selecionados();
+      if (!ids.length) {
+        Mensagem.erro('Selecione ao menos um produto na lista.');
+        return;
+      }
+      const acao = document.getElementById('massa-acao').value;
+      const valor = document.getElementById('massa-valor').value;
+      if (!confirm('Aplicar "' + acao + '" em ' + ids.length +
+          ' produto(s)?')) return;
+      try {
+        const r = await ObjetoDia.massa(ids, acao, valor);
+        Mensagem.ok(r.atualizados + ' produto(s) atualizado(s). ' + r.aviso);
+        delete CACHE.produtos; TELAS.produtos();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+    document.querySelectorAll('[data-duplicar]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const r = await ObjetoDia.duplicar(b.dataset.duplicar);
+          Mensagem.ok(r.mensagem);
+          delete CACHE.produtos; TELAS.produtos();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+    });
+    document.getElementById('prod-exportar').onclick = () => {
+      baixar('produtos-dinka02.csv', csvProdutosDia(produtos),
+        'text/csv;charset=utf-8');
+      Mensagem.ok(produtos.length + ' produto(s) exportado(s) em CSV.');
+    };
+    document.getElementById('prod-importar').onchange = async (e) => {
+      const arquivo = e.target.files[0];
+      if (!arquivo) return;
+      const texto = await arquivo.text();
+      const linhas = texto.split(/\r\n|\n|\r/)
+        .filter((l) => l.trim()).length - 1;
+      if (!confirm('Importar ' + linhas + ' linha(s) de "' +
+          arquivo.name + '"? Atualiza por id ou nome+fonte; o resto cria.'))
+        return;
+      try {
+        const r = await ObjetoDia.importarCsv(texto);
+        Mensagem.ok('Importação: ' + r.criados + ' criado(s), ' +
+          r.atualizados + ' atualizado(s)' +
+          (r.erros.length ? '. Erros: ' + r.erros.join(' | ') : '.'));
+        delete CACHE.produtos; TELAS.produtos();
+      } catch (err) { Mensagem.erro(err.message); }
+    };
     document.getElementById('sincronizar').onclick = async () => {
       try { const r = await Transporte.chamar('/api/dinka02/sincronizar', { method: 'POST', body: '{}' });
         Mensagem.ok('Sincronizado: ' + r.totais.produtos + ' produtos e ' + r.totais.categorias + ' categorias de todas as lojas.');
         delete CACHE.produtos; delete CACHE.categorias; TELAS.produtos();
       } catch (e) { Mensagem.erro(e.message); }
     };
-    document.getElementById('filtro-loja').onchange = (e) => { sessionStorage.setItem('filtro_loja', e.target.value); TELAS.produtos(); };
-    document.getElementById('filtro-categoria').onchange = (e) => { sessionStorage.setItem('filtro_categoria', e.target.value); TELAS.produtos(); };
     ligarFormulario('f-produto', async (d) => {
       if (d.preco === '') delete d.preco; if (d.comissao === '') delete d.comissao;
       await ObjetoProdutos.salvar(d); TELAS.produtos();
@@ -2170,20 +2480,50 @@ Object.assign(TELAS, {
       ' registros</strong>. <button id="gl-sincronizar">Sincronizar tudo da origem</button> ' +
       '<span id="gl-sinc-estado"></span></p>' +
       '<h3>Produtos (' + produtos.length + ')</h3>' +
-      '<p><input id="gl-busca" placeholder="Buscar produto..."> ' +
-      '<button id="gl-novo">Novo produto</button></p><div id="gl-lista">' +
-      tabela([['Foto', (p) => imagemProduto(p)
-          ? '<img src="' + esc(imagemProduto(p)) + '" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px">'
-          : '—'],
-        ['Nome', (p) => '<strong>' + esc(p.name) + '</strong><br><small>' +
-          esc(p.reference || '') + ' · ' + esc(p.store_code || '') + '</small>'],
-        ['Categoria', (p) => esc(nomeCat(p.category_id))],
-        ['Preço', (p) => moeda(p.discount_enabled && p.discount_price
-          ? p.discount_price : p.price)],
-        ['Estoque', (p) => p.stock == null ? '—' : p.stock],
-        ['Estado', (p) => seloEstado(p.status)],
-        ['', (p) => '<button data-gl-editar="' + p.id + '">Ver e ajustar</button>']],
-        produtos) + '</div>' +
+      '<p><span class="estado e-erro">' +
+      produtos.filter((p) => p.stock != null && Number(p.stock) <= 0).length +
+      ' sem estoque</span> <span class="estado e-espera">' +
+      produtos.filter((p) => p.stock != null && Number(p.stock) > 0 &&
+        Number(p.stock) <= 5).length + ' estoque baixo</span> ' +
+      produtos.filter((p) => !p.price).length + ' sem preço · ' +
+      'busca, filtro, ordenação, seleção em massa, duplicar e CSV ' +
+      'escrevem na origem.</p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<input id="gl-busca" placeholder="Buscar produto..." style="flex:2;min-width:180px"> ' +
+      '<select id="gl-filtro-categoria"><option value="">Todas as categorias</option>' +
+      categorias.map((c) => '<option value="' + c.id + '">' +
+        esc(c.name) + ' (' + esc(c.store_code || '') + ')</option>').join('') +
+      '</select>' +
+      '<select id="gl-filtro-estado"><option value="">Qualquer estado</option>' +
+      ['active', 'draft', 'inactive'].map((s) =>
+        '<option>' + s + '</option>').join('') + '</select>' +
+      '<select id="gl-filtro-estoque"><option value="">Qualquer estoque</option>' +
+      '<option value="alerta">Estoque em alerta</option>' +
+      '<option value="sem">Sem estoque</option>' +
+      '<option value="baixo">Estoque baixo</option>' +
+      '<option value="com">Com estoque</option></select>' +
+      '<select id="gl-ordenar"><option value="nome">Ordenar: nome</option>' +
+      '<option value="preco-asc">Preço: menor</option>' +
+      '<option value="preco-desc">Preço: maior</option>' +
+      '<option value="estoque-asc">Estoque: menor</option>' +
+      '<option value="estoque-desc">Estoque: maior</option></select>' +
+      '<button id="gl-novo">Novo produto</button>' +
+      '<button class="secundario" id="gl-exportar">Exportar CSV</button>' +
+      '<label class="secundario" style="display:inline-block;padding:8px 12px;border:1px solid var(--linha);border-radius:8px;cursor:pointer">' +
+      'Importar CSV<input type="file" id="gl-importar" accept=".csv,text/csv" hidden></label></div>' +
+      '<div class="trava"><strong>Edição em massa na origem</strong> ' +
+      'nos selecionados (<span id="gl-selecionados">0</span>): ' +
+      '<select id="gl-massa-acao">' +
+      '<option value="preco_percentual">Preço: ajustar %</option>' +
+      '<option value="preco_fixo">Preço: valor fixo</option>' +
+      '<option value="estoque_fixo">Estoque: valor fixo</option>' +
+      '<option value="estoque_somar">Estoque: somar</option>' +
+      '<option value="ativar">Ativar</option>' +
+      '<option value="desativar">Desativar (inactive)</option></select> ' +
+      '<input id="gl-massa-valor" placeholder="valor" style="width:120px;display:inline-block"> ' +
+      '<button class="acao" id="gl-massa-aplicar">Aplicar na origem</button> ' +
+      '<span id="gl-massa-estado"></span></div>' +
+      '<div id="gl-lista"></div>' +
       '<div id="gl-detalhe"></div>' +
       '<h3>Categorias (' + categorias.length + ')</h3>' +
       tabela([['Nome', (c) => '<strong>' + esc(c.name) + '</strong>'],
@@ -2221,21 +2561,207 @@ Object.assign(TELAS, {
         TELAS.gestao();
       } catch (e) { Mensagem.erro(e.message); }
     };
-    const ligarEditar = () => {
+    let filtradosGl = produtos.slice();
+    const desenharListaGl = () => {
+      const busca = document.getElementById('gl-busca').value.toLowerCase();
+      const fCat = document.getElementById('gl-filtro-categoria').value;
+      const fEstado = document.getElementById('gl-filtro-estado').value;
+      const fEstoque = document.getElementById('gl-filtro-estoque').value;
+      const ordenar = document.getElementById('gl-ordenar').value;
+      filtradosGl = produtos.filter((p) =>
+        (!busca || [p.name, p.reference, p.store_code]
+          .some((x) => String(x || '').toLowerCase().includes(busca))) &&
+        (!fCat || String(p.category_id) === fCat) &&
+        (!fEstado || p.status === fEstado) &&
+        (!fEstoque || (fEstoque === 'alerta'
+          ? p.stock != null && Number(p.stock) <= 5
+          : fEstoque === 'sem' ? p.stock != null && Number(p.stock) <= 0
+          : fEstoque === 'baixo'
+            ? p.stock != null && Number(p.stock) > 0 && Number(p.stock) <= 5
+            : p.stock != null && Number(p.stock) > 5)));
+      const preco = (p) => Number(p.discount_enabled && p.discount_price
+        ? p.discount_price : p.price) || 0;
+      filtradosGl.sort((a, b) =>
+        ordenar === 'preco-asc' ? preco(a) - preco(b)
+        : ordenar === 'preco-desc' ? preco(b) - preco(a)
+        : ordenar === 'estoque-asc'
+          ? (a.stock ?? 1e18) - (b.stock ?? 1e18)
+        : ordenar === 'estoque-desc'
+          ? (b.stock ?? -1) - (a.stock ?? -1)
+        : String(a.name).localeCompare(String(b.name), 'pt-BR'));
+      document.getElementById('gl-lista').innerHTML =
+        '<p>' + filtradosGl.length + ' produto(s) filtrado(s)</p>' +
+        tabela([['<input type="checkbox" id="gl-todos">', (p) =>
+            '<input type="checkbox" class="gl-sel" value="' + p.id + '">'],
+          ['Foto', (p) => imagemProduto(p)
+            ? '<img src="' + esc(imagemProduto(p)) + '" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px">'
+            : '—'],
+          ['Nome', (p) => '<strong>' + esc(p.name) + '</strong><br><small>' +
+            esc(p.reference || '') + ' · ' + esc(p.store_code || '') + '</small>'],
+          ['Categoria', (p) => esc(nomeCat(p.category_id))],
+          ['Preço', (p) => moeda(preco(p) || null)],
+          ['Estoque', (p) => seloEstoque(
+            p.stock == null ? null : Number(p.stock))],
+          ['Estado', (p) => seloEstado(p.status)],
+          ['', (p) => '<button data-gl-editar="' + p.id +
+            '">Ver e ajustar</button> <button class="secundario" ' +
+            'data-gl-duplicar="' + p.id + '">Duplicar</button>']],
+          filtradosGl);
       document.querySelectorAll('[data-gl-editar]').forEach((b) => {
         b.onclick = () => editarProdutoGestao(Number(b.dataset.glEditar));
       });
+      document.querySelectorAll('[data-gl-duplicar]').forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm('Duplicar este produto na origem como rascunho?'))
+            return;
+          try {
+            const d = await ObjetoGestaoLojas.produto(b.dataset.glDuplicar);
+            const copia = Object.assign({}, d.produto);
+            delete copia.id; delete copia.created_at;
+            delete copia.updated_at;
+            copia.name = String(copia.name) + ' (cópia)';
+            copia.status = 'draft';
+            if (copia.reference) copia.reference += '-copia';
+            await ObjetoGestaoLojas.salvarProduto({
+              store_code: copia.store_code || 'moto', product: copia,
+              variants: [], skus: [] });
+            Mensagem.ok('Cópia criada como rascunho na origem ' +
+              '(sem variações/SKU: ajuste antes de ativar).');
+            TELAS.gestao();
+          } catch (e) { Mensagem.erro(e.message); }
+        };
+      });
+      const contar = () => {
+        document.getElementById('gl-selecionados').textContent =
+          document.querySelectorAll('.gl-sel:checked').length;
+      };
+      document.querySelectorAll('.gl-sel').forEach((c) => {
+        c.onchange = contar;
+      });
+      const todosGl = document.getElementById('gl-todos');
+      if (todosGl) todosGl.onchange = () => {
+        document.querySelectorAll('.gl-sel').forEach((c) => {
+          c.checked = todosGl.checked;
+        });
+        contar();
+      };
+      contar();
     };
-    ligarEditar();
-    document.getElementById('gl-novo').onclick = () => editarProdutoGestao(null);
-    document.getElementById('gl-busca').oninput = async (ev) => {
-      const r = await ObjetoGestaoLojas.tabela('product_items', ev.target.value);
-      document.getElementById('gl-lista').innerHTML = tabela(
-        [['Nome', (p) => '<strong>' + esc(p.name) + '</strong>'],
-         ['Preço', (p) => moeda(p.price)], ['Estoque', (p) => p.stock ?? '—'],
-         ['', (p) => '<button data-gl-editar="' + p.id + '">Ver e ajustar</button>']],
-        r.registros);
-      ligarEditar();
+    desenharListaGl();
+    for (const id of ['gl-busca', 'gl-filtro-categoria',
+      'gl-filtro-estado', 'gl-filtro-estoque', 'gl-ordenar'])
+      document.getElementById(id).oninput = desenharListaGl;
+    document.getElementById('gl-novo').onclick = () =>
+      editarProdutoGestao(null);
+    document.getElementById('gl-exportar').onclick = () => {
+      baixar('produtos-motos03.csv', csvProdutosDia(filtradosGl.map((p) => ({
+        id: p.id, nome: p.name, categoria: nomeCat(p.category_id),
+        preco: p.price, fonte: 'motos03', estoque: p.stock,
+        ativo: p.status === 'active', condicao: p.store_code || '' }))),
+        'text/csv;charset=utf-8');
+      Mensagem.ok(filtradosGl.length + ' produto(s) exportado(s).');
+    };
+    const aplicarNaOrigem = async (id, transformar) => {
+      const d = await ObjetoGestaoLojas.produto(id);
+      const produto = transformar(Object.assign({}, d.produto));
+      await ObjetoGestaoLojas.salvarProduto({ id: Number(id),
+        store_code: produto.store_code || 'moto', product: produto,
+        variants: d.variantes || [], skus: d.skus || [],
+        custom_values: d.valores_personalizados || [] });
+    };
+    document.getElementById('gl-massa-aplicar').onclick = async () => {
+      const ids = [...document.querySelectorAll('.gl-sel:checked')]
+        .map((c) => c.value);
+      if (!ids.length) {
+        Mensagem.erro('Selecione ao menos um produto.');
+        return;
+      }
+      if (ids.length > 100) {
+        Mensagem.erro('Máximo de 100 produtos por vez na origem.');
+        return;
+      }
+      const acao = document.getElementById('gl-massa-acao').value;
+      const valor = Number(String(
+        document.getElementById('gl-massa-valor').value)
+        .replace(',', '.'));
+      if (!['ativar', 'desativar'].includes(acao) &&
+          !Number.isFinite(valor)) {
+        Mensagem.erro('Informe o valor da edição em massa.');
+        return;
+      }
+      if (!confirm('Aplicar "' + acao + '" em ' + ids.length +
+          ' produto(s) NA ORIGEM (vitrine muda)?')) return;
+      const estadoGl = document.getElementById('gl-massa-estado');
+      let feitos = 0; const erros = [];
+      for (const id of ids) {
+        estadoGl.textContent = 'aplicando ' + (feitos + 1) + '/' +
+          ids.length + '...';
+        try {
+          await aplicarNaOrigem(id, (p) => {
+            if (acao === 'preco_percentual')
+              p.price = Math.round(Number(p.price || 0) *
+                (1 + valor / 100) * 100) / 100;
+            if (acao === 'preco_fixo') p.price = valor;
+            if (acao === 'estoque_fixo') p.stock = Math.trunc(valor);
+            if (acao === 'estoque_somar')
+              p.stock = Math.max(0, Number(p.stock || 0) + Math.trunc(valor));
+            if (acao === 'ativar') p.status = 'active';
+            if (acao === 'desativar') p.status = 'inactive';
+            return p;
+          });
+          feitos++;
+        } catch (e) { erros.push(id + ': ' + e.message); }
+      }
+      Mensagem.ok(feitos + ' produto(s) atualizado(s) na origem.' +
+        (erros.length ? ' Erros: ' + erros.join(' | ') : ''));
+      TELAS.gestao();
+    };
+    document.getElementById('gl-importar').onchange = async (e) => {
+      const arquivo = e.target.files[0];
+      if (!arquivo) return;
+      const linhas = (await arquivo.text()).split(/\r\n|\n|\r/)
+        .filter((l) => l.trim());
+      const sep = linhas[0] && linhas[0].includes(';') ? ';' : ',';
+      const cab = linhas[0].split(sep).map((h) => h.trim().toLowerCase());
+      const registros = linhas.slice(1).map((l) => {
+        const campos = l.split(sep);
+        return Object.fromEntries(cab.map((h, i) =>
+          [h, (campos[i] || '').trim()]));
+      }).filter((r) => r.nome);
+      if (!registros.length || registros.length > 100) {
+        Mensagem.erro('CSV precisa de coluna nome e até 100 linhas.');
+        return;
+      }
+      if (!confirm('Importar ' + registros.length +
+          ' linha(s) NA ORIGEM? Id existente atualiza preço/estoque/' +
+          'nome; sem id cria rascunho.')) return;
+      let feitos = 0; const erros = [];
+      for (const r of registros) {
+        try {
+          const precoCsv = r.preco === '' ? null
+            : Number(r.preco.replace(',', '.'));
+          const estoqueCsv = r.estoque === '' ? null
+            : Math.trunc(Number(r.estoque));
+          if (r.id && produtos.some((p) => String(p.id) === r.id)) {
+            await aplicarNaOrigem(r.id, (p) => {
+              p.name = r.nome;
+              if (precoCsv != null) p.price = precoCsv;
+              if (estoqueCsv != null) p.stock = estoqueCsv;
+              return p;
+            });
+          } else {
+            await ObjetoGestaoLojas.salvarProduto({
+              store_code: 'moto',
+              product: { name: r.nome, price: precoCsv || 0,
+                stock: estoqueCsv, status: 'draft' },
+              variants: [], skus: [] });
+          }
+          feitos++;
+        } catch (err) { erros.push(r.nome + ': ' + err.message); }
+      }
+      Mensagem.ok(feitos + ' linha(s) importada(s) na origem.' +
+        (erros.length ? ' Erros: ' + erros.join(' | ') : ''));
+      TELAS.gestao();
     };
     document.querySelectorAll('[data-gl-cat-editar]').forEach((b) => {
       b.onclick = () => {
@@ -2473,19 +2999,36 @@ async function renderGestaoOutraLoja(loja) {
     '<button id="glo-sincronizar">Sincronizar tudo da origem</button> ' +
     '<span id="glo-sinc-estado"></span></p>' +
     '<h3>' + esc(meta.rotulo_principal) + ' (' + produtos.length + ')</h3>' +
-    '<p><input id="glo-busca" placeholder="Buscar..."> ' +
-    '<button id="glo-novo">Novo</button></p><div id="glo-lista">' +
-    tabela([['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
-        '</strong><br><small>' + esc(x.categoria || x.category ||
-        x.type || x.subcategory || '') + '</small>'],
-      ['Preço', (x) => precoRegistroGestao(loja, x)],
-      ['Estoque/tokens', (x) => x.stock ?? x.estoque ??
-        (x.total_tokens != null
-          ? (x.tokens_sold || 0) + '/' + x.total_tokens : '—')],
-      ['Estado', (x) => seloEstado(x.status ||
-        (x.active === false || x.ativo === false ? 'inactive' : 'active'))],
-      ['', (x) => '<button data-glo-editar="' + esc(x.id) +
-        '">Ver e ajustar</button>']], produtos) + '</div>' +
+    '<p>Busca, filtro de estoque, ordenação, seleção em massa, ' +
+    'duplicar e exportar CSV — escrevendo na origem. Importar CSV ' +
+    'fica na tela Produtos (catálogo) e na Gestão Motos03.</p>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    '<input id="glo-busca" placeholder="Buscar..." style="flex:2;min-width:180px"> ' +
+    '<select id="glo-filtro-estoque"><option value="">Qualquer estoque</option>' +
+    '<option value="alerta">Estoque em alerta</option>' +
+    '<option value="sem">Sem estoque</option>' +
+    '<option value="baixo">Estoque baixo</option>' +
+    '<option value="com">Com estoque</option></select>' +
+    '<select id="glo-ordenar"><option value="nome">Ordenar: nome</option>' +
+    '<option value="preco-asc">Preço: menor</option>' +
+    '<option value="preco-desc">Preço: maior</option>' +
+    '<option value="estoque-asc">Estoque: menor</option>' +
+    '<option value="estoque-desc">Estoque: maior</option></select>' +
+    '<button id="glo-novo">Novo</button>' +
+    '<button class="secundario" id="glo-exportar">Exportar CSV</button></div>' +
+    '<div class="trava"><strong>Edição em massa na origem</strong> ' +
+    'nos selecionados (<span id="glo-selecionados">0</span>): ' +
+    '<select id="glo-massa-acao">' +
+    '<option value="preco_percentual">Preço: ajustar %</option>' +
+    '<option value="preco_fixo">Preço: valor fixo</option>' +
+    '<option value="estoque_fixo">Estoque: valor fixo</option>' +
+    '<option value="estoque_somar">Estoque: somar</option>' +
+    '<option value="ativar">Ativar</option>' +
+    '<option value="desativar">Desativar</option></select> ' +
+    '<input id="glo-massa-valor" placeholder="valor" style="width:120px;display:inline-block"> ' +
+    '<button class="acao" id="glo-massa-aplicar">Aplicar na origem</button> ' +
+    '<span id="glo-massa-estado"></span></div>' +
+    '<div id="glo-lista"></div>' +
     '<div id="glo-detalhe"></div>' +
     '<h3>Categorias</h3>' + (meta.categorias
       ? tabela([['Nome', (c) => '<strong>' + esc(c.name) + '</strong>'],
@@ -2558,24 +3101,190 @@ async function renderGestaoOutraLoja(loja) {
       } catch (e) { Mensagem.erro(e.message); }
     };
   };
-  const ligarEditar = (lista) => {
+  const precoNumGlo = (x) => loja === 'kaiross01'
+    ? (x.price_cents == null ? null : x.price_cents / 100)
+    : loja === 'invistatop01' ? x.total_value : x.preco;
+  const estoqueNumGlo = (x) => loja === 'invistatop01'
+    ? (x.total_tokens == null ? null
+      : Number(x.total_tokens) - Number(x.tokens_sold || 0))
+    : (x.stock ?? x.estoque ?? null);
+  let filtradosGlo = produtos.slice();
+  const desenharListaGlo = () => {
+    const busca = document.getElementById('glo-busca').value.toLowerCase();
+    const fEstoque = document.getElementById('glo-filtro-estoque').value;
+    const ordenar = document.getElementById('glo-ordenar').value;
+    filtradosGlo = produtos.filter((x) => {
+      const est = estoqueNumGlo(x);
+      return (!busca || String(nomeRegistroGestao(x)).toLowerCase()
+          .includes(busca)) &&
+        (!fEstoque || (fEstoque === 'alerta' ? est != null && est <= 5
+          : fEstoque === 'sem' ? est != null && est <= 0
+          : fEstoque === 'baixo' ? est != null && est > 0 && est <= 5
+          : est != null && est > 5));
+    });
+    filtradosGlo.sort((a, b) =>
+      ordenar === 'preco-asc'
+        ? (precoNumGlo(a) ?? 1e18) - (precoNumGlo(b) ?? 1e18)
+      : ordenar === 'preco-desc'
+        ? (precoNumGlo(b) ?? -1) - (precoNumGlo(a) ?? -1)
+      : ordenar === 'estoque-asc'
+        ? (estoqueNumGlo(a) ?? 1e18) - (estoqueNumGlo(b) ?? 1e18)
+      : ordenar === 'estoque-desc'
+        ? (estoqueNumGlo(b) ?? -1) - (estoqueNumGlo(a) ?? -1)
+      : String(nomeRegistroGestao(a))
+          .localeCompare(String(nomeRegistroGestao(b)), 'pt-BR'));
+    document.getElementById('glo-lista').innerHTML =
+      '<p>' + filtradosGlo.length + ' registro(s) filtrado(s) · ' +
+      '<span class="estado e-erro">' + produtos.filter((x) => {
+        const e = estoqueNumGlo(x); return e != null && e <= 0;
+      }).length + ' sem estoque</span> <span class="estado e-espera">' +
+      produtos.filter((x) => {
+        const e = estoqueNumGlo(x); return e != null && e > 0 && e <= 5;
+      }).length + ' estoque baixo</span></p>' +
+      tabela([['<input type="checkbox" id="glo-todos">', (x) =>
+          '<input type="checkbox" class="glo-sel" value="' +
+          esc(x.id) + '">'],
+        ['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
+          '</strong><br><small>' + esc(x.categoria || x.category ||
+          x.type || x.subcategory || '') + '</small>'],
+        ['Preço', (x) => precoRegistroGestao(loja, x)],
+        ['Estoque/tokens', (x) => seloEstoque(
+          estoqueNumGlo(x) == null ? null : Number(estoqueNumGlo(x)))],
+        ['Estado', (x) => seloEstado(x.status ||
+          (x.active === false || x.ativo === false
+            ? 'inactive' : 'active'))],
+        ['', (x) => '<button data-glo-editar="' + esc(x.id) +
+          '">Ver e ajustar</button> <button class="secundario" ' +
+          'data-glo-duplicar="' + esc(x.id) + '">Duplicar</button>']],
+        filtradosGlo);
     document.querySelectorAll('[data-glo-editar]').forEach((b) => {
-      b.onclick = () => editar(lista.find(
+      b.onclick = () => editar(produtos.find(
         (x) => String(x.id) === b.dataset.gloEditar));
     });
+    document.querySelectorAll('[data-glo-duplicar]').forEach((b) => {
+      b.onclick = async () => {
+        const original = produtos.find(
+          (x) => String(x.id) === b.dataset.gloDuplicar);
+        if (!original || !confirm('Duplicar na origem como inativo?'))
+          return;
+        try {
+          const copia = Object.assign({}, original);
+          delete copia.id; delete copia.created_at;
+          delete copia.updated_at; delete copia.criado_em;
+          delete copia.atualizado_em;
+          if (loja === 'logzz02') {
+            copia.nome = String(copia.nome) + ' (cópia)';
+            copia.ativo = false;
+          } else if (loja === 'invistatop01') {
+            copia.title = String(copia.title) + ' (cópia)';
+            copia.status = 'inactive'; copia.tokens_sold = 0;
+          } else {
+            copia.name = String(copia.name) + ' (cópia)';
+            copia.active = false;
+          }
+          await ObjetoGestaoOutras.salvarProduto(loja, { dados: copia });
+          Mensagem.ok('Cópia criada inativa na origem.');
+          TELAS.gestao();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
+    });
+    const contar = () => {
+      document.getElementById('glo-selecionados').textContent =
+        document.querySelectorAll('.glo-sel:checked').length;
+    };
+    document.querySelectorAll('.glo-sel').forEach((c) => {
+      c.onchange = contar;
+    });
+    const todosGlo = document.getElementById('glo-todos');
+    if (todosGlo) todosGlo.onchange = () => {
+      document.querySelectorAll('.glo-sel').forEach((c) => {
+        c.checked = todosGlo.checked;
+      });
+      contar();
+    };
+    contar();
   };
-  ligarEditar(produtos);
+  desenharListaGlo();
+  for (const id of ['glo-busca', 'glo-filtro-estoque', 'glo-ordenar'])
+    document.getElementById(id).oninput = desenharListaGlo;
   document.getElementById('glo-novo').onclick = () => editar(null);
-  document.getElementById('glo-busca').oninput = async (ev) => {
-    const r = await ObjetoGestaoOutras.tabela(
-      loja, meta.principal, ev.target.value);
-    document.getElementById('glo-lista').innerHTML = tabela(
-      [['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
-          '</strong>'],
-       ['Preço', (x) => precoRegistroGestao(loja, x)],
-       ['', (x) => '<button data-glo-editar="' + esc(x.id) +
-          '">Ver e ajustar</button>']], r.registros);
-    ligarEditar(r.registros);
+  document.getElementById('glo-exportar').onclick = () => {
+    baixar('produtos-' + loja + '.csv',
+      csvProdutosDia(filtradosGlo.map((x) => ({
+        id: x.id, nome: nomeRegistroGestao(x),
+        categoria: x.categoria || x.type || x.subcategory || '',
+        preco: precoNumGlo(x), fonte: loja,
+        estoque: estoqueNumGlo(x),
+        ativo: !(x.active === false || x.ativo === false ||
+          x.status === 'inactive') }))),
+      'text/csv;charset=utf-8');
+    Mensagem.ok(filtradosGlo.length + ' registro(s) exportado(s).');
+  };
+  document.getElementById('glo-massa-aplicar').onclick = async () => {
+    const ids = [...document.querySelectorAll('.glo-sel:checked')]
+      .map((c) => c.value);
+    if (!ids.length) {
+      Mensagem.erro('Selecione ao menos um registro.');
+      return;
+    }
+    if (ids.length > 100) {
+      Mensagem.erro('Máximo de 100 por vez na origem.');
+      return;
+    }
+    const acao = document.getElementById('glo-massa-acao').value;
+    const valor = Number(String(
+      document.getElementById('glo-massa-valor').value)
+      .replace(',', '.'));
+    if (loja === 'invistatop01' && acao.startsWith('estoque')) {
+      Mensagem.erro('Imóvel não tem estoque editável em massa: ' +
+        'tokens vendidos nascem da compra. Use preço ou ativar/desativar.');
+      return;
+    }
+    if (!['ativar', 'desativar'].includes(acao) &&
+        !Number.isFinite(valor)) {
+      Mensagem.erro('Informe o valor da edição em massa.');
+      return;
+    }
+    if (!confirm('Aplicar "' + acao + '" em ' + ids.length +
+        ' registro(s) NA ORIGEM (' + meta.nome + ')?')) return;
+    const estadoGlo = document.getElementById('glo-massa-estado');
+    let feitos = 0; const erros = [];
+    for (const id of ids) {
+      estadoGlo.textContent = 'aplicando ' + (feitos + 1) + '/' +
+        ids.length + '...';
+      const original = produtos.find((x) => String(x.id) === id);
+      if (!original) continue;
+      const dados = Object.assign({}, original);
+      delete dados.id;
+      try {
+        if (acao === 'preco_percentual' || acao === 'preco_fixo') {
+          const novo = acao === 'preco_fixo' ? valor
+            : Math.round(Number(precoNumGlo(original) || 0) *
+                (1 + valor / 100) * 100) / 100;
+          if (loja === 'kaiross01')
+            dados.price_cents = Math.round(novo * 100);
+          else if (loja === 'invistatop01') dados.total_value = novo;
+          else dados.preco = novo;
+        }
+        if (acao === 'estoque_fixo' || acao === 'estoque_somar') {
+          const campo = loja === 'logzz02' ? 'estoque' : 'stock';
+          dados[campo] = acao === 'estoque_fixo' ? Math.trunc(valor)
+            : Math.max(0, Number(original[campo] || 0) + Math.trunc(valor));
+        }
+        if (acao === 'ativar' || acao === 'desativar') {
+          const ligar = acao === 'ativar';
+          if (loja === 'logzz02') dados.ativo = ligar;
+          else if (loja === 'invistatop01')
+            dados.status = ligar ? 'active' : 'inactive';
+          else dados.active = ligar;
+        }
+        await ObjetoGestaoOutras.salvarProduto(loja, { id, dados });
+        feitos++;
+      } catch (e) { erros.push(id + ': ' + e.message); }
+    }
+    Mensagem.ok(feitos + ' registro(s) atualizado(s) na origem.' +
+      (erros.length ? ' Erros: ' + erros.join(' | ') : ''));
+    TELAS.gestao();
   };
   if (meta.categorias) {
     document.querySelectorAll('[data-glo-cat-editar]').forEach((b) => {
