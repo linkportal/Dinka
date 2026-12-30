@@ -5,7 +5,8 @@
 // rotas de negócio do InvistaTop01; espelho em SQL falso.
 // Nenhuma chamada real, nenhum token de verdade.
 const assert = require('assert');
-const { criarGestaoOutrasLojas, LOJAS, slug } =
+const { criarGestaoOutrasLojas, LOJAS, slug, slugCurtoCasa,
+  juntarMargemCasa, dadosParaOrigemCasaPratica } =
   require('../api/gestao-outras-lojas.cjs');
 
 let passou = 0;
@@ -18,6 +19,22 @@ ok('lojas e bindings/secrets', LOJAS.kaiross01.binding === 'API_KAIROSS01' &&
   LOJAS.invistatop01.secret === 'INVISTATOP_ADMIN_TOKEN' &&
   !LOJAS.logzz02.tabelas.includes('settings'));
 ok('slug de categoria', slug('Saúde & Ação') === 'saude-acao');
+ok('slug curto casa (checkout/prefixo)',
+  slugCurtoCasa('aspirador-de-po', 'https://x/checkout?produto=aspirador') === 'aspirador' &&
+  slugCurtoCasa('progressiva-vegetal', '') === 'progressiva' &&
+  slugCurtoCasa('outro', '') === 'outro');
+ok('dados p/ origem casa sem coluna de código',
+  !('codigo_produto' in dadosParaOrigemCasaPratica(
+    { nome: 'Aspirador', slug: 'aspirador', codigo_produto: 'hash-x' })) &&
+  !('codigo_logzz' in dadosParaOrigemCasaPratica(
+    { nome: 'Aspirador', codigo_logzz: 'hash-x' })));
+ok('margem join por slug curto (afiliado = comissão)',
+  (() => { const [p] = juntarMargemCasa(
+    [{ slug: 'aspirador-de-po', codigo_slug: 'aspirador',
+       nome: 'Aspirador', preco: 139.99 }],
+    [{ slug: 'aspirador', produto: 'Aspirador', preco: 139.99,
+       comissao: 56, tipo_venda: 'afiliado' }]);
+    return p.margem === 56 && Math.abs(p.margem_percentual - 40) < 0.01; })());
 
 // ---- espelho falso ----
 const consultas = [];
@@ -163,20 +180,53 @@ const invistaFetch = async (url, init) => {
 };
 
 const casaTabelas = {
-  produtos: [{ id: 1, slug: 'aspirador', nome: 'Aspirador',
-    descricao: 'd', preco: '139.99', frete_gratis: true,
-    pagamento: 'na entrega', checkout_url: 'https://x/pay',
-    codigo_produto: 'hash-aspirador', ativo: true, ordem: 1 }],
+  produtos: [{ id: 1, slug: 'aspirador-de-po-portatil',
+    nome: 'Aspirador', descricao: 'd', preco: '139.99',
+    frete_gratis: true, pagamento: 'na entrega',
+    checkout_url: 'https://x/checkout?produto=aspirador',
+    ativo: true, ordem: 1 }],
   loja_config: [{ chave: 'nome_loja', valor: 'Casa Prática' },
     { chave: 'api_token', valor: 'nao-pode-vazar' }],
-  margem_produtos: [{ id: 1, produto_slug: 'aspirador',
-    codigo_produto: 'hash-aspirador', comissao_percentual: 40,
-    comissao_valor: 56 }],
+  margem_produtos: [{ id: 1, slug: 'aspirador',
+    produto: 'Aspirador', preco: 139.99, comissao: 56,
+    tipo_venda: 'afiliado' }],
   pedidos_casa: [{ id: 7, produto_nome: 'Aspirador',
     cliente_nome: 'Cliente Teste', valor: 139.99,
     estado: 'novo' }],
 };
-const casa = origemGenerica(casaTabelas, 'tok-casa');
+// Origem Casa real (v1.7.1): código mora na configurar dela;
+// AdminCasa.produtos devolve só o estado sem valor e
+// Api.salvarCodigo testa/salva (aqui: aceita código "hash-*").
+const codigosCasa = { aspirador: true };
+const casaChamadasObjeto = [];
+const casaGenerica = origemGenerica(casaTabelas, 'tok-casa');
+const casa = { fetch: async (url, init) => {
+  const u = new URL(url);
+  const resp = (status, dados) => new Response(JSON.stringify(dados),
+    { status, headers: { 'Content-Type': 'application/json' } });
+  if (u.pathname.startsWith('/api/objeto/')) {
+    if (init.headers['X-Admin-Token'] !== 'tok-casa')
+      return resp(401, { erro: 'token inválido' });
+    const corpo = JSON.parse(init.body || '{}');
+    casaChamadasObjeto.push({ rota: u.pathname, corpo });
+    if (u.pathname === '/api/objeto/AdminCasa/produtos')
+      return resp(200, { ok: true, resultado:
+        casaTabelas.produtos.map((p) => Object.assign({}, p, {
+          codigo_slug: 'aspirador',
+          codigo_configurado: Boolean(codigosCasa.aspirador) })) });
+    if (u.pathname === '/api/objeto/Api/salvarCodigo') {
+      const aceito = String(corpo.codigo || '').startsWith('hash-');
+      if (aceito) codigosCasa[corpo.produto] = true;
+      return resp(200, { ok: true, resultado: aceito
+        ? { ok: true, aceito: true, salvo: true,
+            mensagem: 'Codigo aceito.' }
+        : { ok: false, aceito: false, salvo: false,
+            mensagem: 'Produto não encontrado.' } });
+    }
+    return resp(404, { erro: 'objeto?' });
+  }
+  return casaGenerica.fetch(url, init);
+} };
 const kaiross = origemGenerica(kairossTabelas, 'tok-kaiross');
 const logzz = origemGenerica(logzzTabelas, 'tok-logzz');
 const env = { ADMIN_TOKEN: 'adm',
@@ -288,9 +338,9 @@ const req = (metodo, caminho, corpo, token) => new Request(
       match: { id: 'w1' } }), env);
   ok('invista aprovar saque na origem', r.status === 200);
 
-  // Casa Prática v1.7.0: absorção do Admin — sincroniza as 4
-  // tabelas, código/margem visíveis, escrita na origem em cada
-  // assunto (config por chave, margem, pedido) sem vazar segredo.
+  // Casa Prática v1.7.0/v1.7.1: absorção do Admin — sincroniza as
+  // 4 tabelas, estado do código sem valor + margem join, escrita
+  // na origem em cada assunto sem vazar segredo/código.
   r = await api.tratar(req('POST',
     '/api/dinka02/gestao-outras/casapratica01/sincronizar', {}), env);
   d = await r.json();
@@ -302,9 +352,14 @@ const req = (metodo, caminho, corpo, token) => new Request(
   r = await api.tratar(req('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/produtos'), env);
   d = await r.json();
-  ok('casa produto com código visível no espelho',
-    d.registros[0].codigo_produto === 'hash-aspirador' &&
-    d.registros[0].preco === 139.99);
+  ok('casa produto: Código cadastrado ✓ sem valor + margem join',
+    d.registros[0].codigo_configurado === true &&
+    d.registros[0].codigo_slug === 'aspirador' &&
+    d.registros[0].codigo_produto === '' &&
+    d.registros[0].margem === 56 &&
+    Math.abs(d.registros[0].margem_percentual - 40) < 0.01 &&
+    d.registros[0].preco === 139.99 &&
+    !JSON.stringify(d).includes('hash-'));
   r = await api.tratar(req('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/loja_config'),
     env);
@@ -315,11 +370,42 @@ const req = (metodo, caminho, corpo, token) => new Request(
       x.valor === 'Casa Prática'));
   r = await api.tratar(req('POST',
     '/api/dinka02/gestao-outras/casapratica01/produto',
-    { id: 1, dados: { nome: 'Aspirador', slug: 'aspirador',
-        preco: 139.99, codigo_produto: 'hash-novo',
-        checkout_url: 'https://x/pay', ativo: true } }), env);
-  ok('casa salvar código do produto na origem', r.status === 200 &&
-    casaTabelas.produtos[0].codigo_produto === 'hash-novo');
+    { id: 1, dados: { nome: 'Aspirador',
+        slug: 'aspirador-de-po-portatil', preco: 139.99,
+        codigo_produto: 'hash-novo',
+        checkout_url: 'https://x/checkout?produto=aspirador',
+        ativo: true } }), env);
+  d = await r.json();
+  ok('casa salvar código via Api.salvarCodigo (não coluna produtos)',
+    r.status === 200 && d.codigo_salvo === true &&
+    d.codigo_configurado === true &&
+    casaChamadasObjeto.some((c) =>
+      c.rota === '/api/objeto/Api/salvarCodigo' &&
+      c.corpo.produto === 'aspirador' &&
+      c.corpo.codigo === 'hash-novo') &&
+    !('codigo_produto' in casaTabelas.produtos[0]) &&
+    !JSON.stringify(d).includes('hash-novo'));
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/produto',
+    { id: 1, dados: { nome: 'NÃO PODE SALVAR',
+        slug: 'aspirador-de-po-portatil', preco: 1,
+        codigo_produto: 'codigo-errado',
+        checkout_url: 'https://x/checkout?produto=aspirador',
+        ativo: true } }), env);
+  d = await r.json();
+  ok('casa código recusado: 422 e produto intacto',
+    r.status === 422 && /Nada foi salvo/.test(d.erro) &&
+    casaTabelas.produtos[0].nome === 'Aspirador' &&
+    Number(casaTabelas.produtos[0].preco) === 139.99);
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/produto',
+    { id: 1, dados: { nome: 'Aspirador',
+        slug: 'aspirador-de-po-portatil', preco: 139.99,
+        codigo_produto: '',
+        checkout_url: 'https://x/checkout?produto=aspirador',
+        ativo: true } }), env);
+  ok('casa código vazio mantém o cadastrado', r.status === 200 &&
+    codigosCasa.aspirador === true);
   r = await api.tratar(req('POST',
     '/api/dinka02/gestao-outras/casapratica01/registro/loja_config',
     { acao: 'update', dados: { valor: 'Casa Prática Utilidades' },
@@ -371,6 +457,8 @@ const req = (metodo, caminho, corpo, token) => new Request(
     d.erro.includes('LOGZZ_ADMIN_TOKEN'));
   ok('nenhum token de origem no espelho',
     !JSON.stringify(consultas).includes('tok-'));
+  ok('nenhum valor de código no espelho',
+    !JSON.stringify(consultas).includes('hash-novo'));
 
   console.log(passou + ' testes gestao-outras verdes');
 })().catch((e) => { console.error(e); process.exit(1); });

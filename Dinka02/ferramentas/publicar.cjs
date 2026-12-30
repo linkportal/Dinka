@@ -473,10 +473,34 @@ async function principal() {
       JSON.stringify(metaCasa.assuntos));
   console.log('assuntos Casa Prática: ' +
     metaCasa.assuntos.map((a) => a.rotulo + '=' + a.tabela)
-      .join(' · ') + ' códigos=' +
-    produtosCasa.map((x) => x.nome + ':' +
-      (x.codigo_produto || '(sem código)')).join(' | '));
-  // Salvar na origem sem resíduo: cria produto inativo com código,
+      .join(' · ') + ' códigos (estado, sem valor)=' +
+    produtosCasa.map((x) => x.nome + ' (' + x.codigo_slug + '):' +
+      (x.codigo_configurado === true ? 'cadastrado ✓'
+        : x.codigo_configurado === false ? 'falta cadastrar'
+        : 'estado indisponível') +
+      ' margem=' + (x.margem == null ? 'a levantar/sem'
+        : 'R$' + x.margem + ' (' + x.margem_percentual + '%)'))
+      .join(' | '));
+  // v1.7.1: os 3 produtos reais com código cadastrado na origem
+  // (configurar do casapratica01, via AdminCasa.produtos) e margem
+  // join presente nos afiliados; valor do código nunca aparece.
+  if (produtosCasa.length !== 3 ||
+      produtosCasa.some((x) => x.codigo_configurado !== true ||
+        x.codigo_produto))
+    throw new Error('códigos Casa Prática não estão os 3 ' +
+      'cadastrados (estado sem valor): ' +
+      JSON.stringify(produtosCasa.map((x) => [x.nome,
+        x.codigo_slug, x.codigo_configurado])));
+  const afiliadosCasa = produtosCasa.filter((x) =>
+    ['aspirador', 'progressiva'].includes(x.codigo_slug));
+  if (afiliadosCasa.length !== 2 ||
+      afiliadosCasa.some((x) => !(Number(x.margem) > 0)))
+    throw new Error('margem join Casa Prática ausente nos ' +
+      'afiliados: ' + JSON.stringify(afiliadosCasa.map(
+        (x) => [x.nome, x.margem, x.margem_percentual])));
+  // Salvar na origem sem resíduo (escrita reversível): cria produto
+  // inativo SEM código (código real não se testa com valor falso
+  // em produto real; salvar código é coberto em teste unitário),
   // edita, cria/apaga margem dele, regrava uma configuração com o
   // MESMO valor (escrita provada, nada muda) e confere que sumiu
   // da Gestão e da vitrine. Pedidos: só sincroniza/lê aqui (não
@@ -489,7 +513,6 @@ async function principal() {
     r = await chamar('POST',
       '/api/dinka02/gestao-outras/casapratica01/produto',
       { dados: { nome: 'TESTE DINKA02 (apagar)', slug: slugTeste,
-          codigo_produto: codigoTeste,
           descricao: 'registro de teste da publicação',
           preco: 1, frete_gratis: true, pagamento: 'na entrega',
           checkout_url: 'https://casapratica01.linkportal' +
@@ -520,11 +543,18 @@ async function principal() {
         'persistiu: ' + JSON.stringify(r.dados.registro &&
           { nome: r.dados.registro.nome,
             preco: r.dados.registro.preco }));
-    console.log('código do produto na origem: ' +
-      (r.dados.registro.codigo_produto === codigoTeste
-        ? 'persistiu (' + codigoTeste + ')'
-        : 'NÃO persistiu (origem sem coluna codigo_produto/' +
-          'codigo_logzz em produtos; tela mostra o aviso)'));
+    console.log('estado do código do produto teste: ' +
+      'codigo_configurado=' + r.dados.registro.codigo_configurado +
+      ' codigo_slug=' + r.dados.registro.codigo_slug +
+      ' (esperado false: produto de teste sem código; código ' +
+      'real mora na configurar da origem, sem valor aqui)');
+    if (r.dados.registro.codigo_configurado !== false ||
+        r.dados.registro.codigo_produto)
+      throw new Error('produto teste deveria estar sem código ' +
+        'cadastrado e sem valor de código: ' +
+        JSON.stringify({ estado:
+          r.dados.registro.codigo_configurado,
+          slug: r.dados.registro.codigo_slug }));
     // Margem do produto de teste: cria, lê no espelho, apaga no
     // finally (antes do produto, por eventual chave estrangeira).
     r = await chamar('POST', '/api/dinka02/gestao-outras/' +

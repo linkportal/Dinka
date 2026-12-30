@@ -3417,26 +3417,40 @@ function precoRegistroGestao(loja, x) {
       ' (token ' + moeda(x.token_price) + ')';
   return x.preco == null ? '—' : moeda(x.preco);
 }
-// Casa Prática (Admin absorvido v1.7.0): código do produto e
-// margem visíveis na lista; margem vem de margem_produtos (join
-// por produto_id/slug/código/nome) ou dos campos do próprio produto.
-function codigoProdutoCasa(x) {
-  return String((x && (x.codigo_produto || x.codigo_logzz ||
-    x.codigo)) || '');
+// Casa Prática (Admin absorvido v1.7.0; código v1.7.1): o valor do
+// Código Logzz mora na configurar da origem e nunca vem p/ cá —
+// a lista mostra só o estado (AdminCasa.produtos): "Código
+// cadastrado ✓" / falta cadastrar. Margem vem de margem_produtos
+// (join por slug curto/slug/nome) ou dos campos do produto.
+function estadoCodigoCasa(x) {
+  if (x && x.codigo_configurado === true)
+    return '<span class="estado e-ok">Código cadastrado ✓</span>';
+  if (x && x.codigo_configurado === false)
+    return '<span class="estado e-espera">falta cadastrar</span>';
+  return '<span class="estado e-espera">estado do código ' +
+    'indisponível (sincronize da origem)</span>';
 }
 function margemProdutoCasa(x, margens) {
   const m = (margens || []).find((r) =>
     (r.produto_id != null && String(r.produto_id) === String(x.id)) ||
-    (r.produto_slug && r.produto_slug === x.slug) ||
-    (r.slug && r.slug === x.slug) ||
-    (codigoProdutoCasa(x) && codigoProdutoCasa(r) ===
-      codigoProdutoCasa(x)) ||
+    (r.produto_slug && (r.produto_slug === x.slug ||
+      r.produto_slug === x.codigo_slug)) ||
+    (r.slug && (r.slug === x.slug || r.slug === x.codigo_slug)) ||
     ((r.produto_nome || r.produto || r.nome) &&
       (r.produto_nome || r.produto || r.nome) === x.nome)) || x;
-  const pct = m.margem_percentual ?? m.comissao_percentual ??
-    m.percentual ?? m.margem_porcentagem;
   const valor = m.margem_valor ?? m.comissao_valor ?? m.comissao ??
     m.margem;
+  let pct = m.margem_percentual ?? m.comissao_percentual ??
+    m.percentual ?? m.margem_porcentagem;
+  if ((pct == null || pct === '') && valor != null && valor !== '' &&
+      Number(m.preco || x.preco) > 0)
+    pct = Number(valor) / Number(m.preco || x.preco) * 100;
+  const custosCasa = ['custo_fornecedor', 'frete', 'taxa',
+    'devolucao', 'anuncio'].reduce(
+    (soma, k) => soma + (Number(m[k]) || 0), 0);
+  if (String(m.tipo_venda || '') === 'proprio' && custosCasa === 0 &&
+      !(Number(valor) > 0))
+    return '<span class="estado e-espera">margem a levantar</span>';
   const partes = [];
   if (pct != null && pct !== '') partes.push(fmtPct(pct));
   if (valor != null && valor !== '') partes.push(moeda(valor));
@@ -3461,7 +3475,7 @@ async function renderGestaoOutraLoja(loja) {
     '): ' + (ehCasa
       ? 'Produtos, Configurações, Margem e Pedidos (tabelas ' +
         'produtos, loja_config, margem_produtos e pedidos_casa), ' +
-        'com código do produto e margem visíveis. '
+        'com estado do código (cadastrado ✓) e margem visíveis. '
       : String(meta.rotulo_principal || '').toLowerCase() +
         ', categorias e pedidos. ') +
     'Salvar aqui escreve na origem (banco da loja); a vitrine ' +
@@ -3596,8 +3610,14 @@ async function renderGestaoOutraLoja(loja) {
       '<form class="grade" id="glo-casa-produto-form">' +
       campo('nome', 'Nome', x.nome, 'text', ' required') +
       campo('slug', 'Slug (endereço)', x.slug) +
-      campo('codigo_produto', 'Código do produto (Código Logzz)',
-        codigoProdutoCasa(x)) +
+      '<p class="explica">Código do produto (Código Logzz): ' +
+      estadoCodigoCasa(x) + ' — o valor fica guardado na origem, ' +
+      'não aparece aqui.</p>' +
+      campo('codigo_produto',
+        'Código Logzz novo (só cole se for trocar; vazio mantém ' +
+        'o atual)', '', 'text',
+        ' autocomplete="off" placeholder="Cole o Código Logzz ' +
+        'deste produto"') +
       campo('categoria', 'Categoria', x.categoria) +
       '<label class="largo">Descrição <textarea name="descricao" ' +
       'rows="3">' + esc(x.descricao || '') + '</textarea></label>' +
@@ -3636,7 +3656,9 @@ async function renderGestaoOutraLoja(loja) {
           ordem: Math.trunc(numero(d.ordem) || 0),
           ativo: d.ativo === 'sim' } });
       if (salvoCasa.aviso_codigo) Mensagem.erro(salvoCasa.aviso_codigo);
-      else Mensagem.ok('Produto salvo na origem (vitrine atualiza).');
+      else Mensagem.ok('Produto salvo na origem (vitrine atualiza).' +
+        (salvoCasa.codigo_salvo
+          ? ' Código testado e salvo na origem ✓' : ''));
       TELAS.gestao();
     });
     const btnExcluirCasa = document.getElementById('glo-casa-excluir');
@@ -3701,7 +3723,8 @@ async function renderGestaoOutraLoja(loja) {
       const est = estoqueNumGlo(x);
       return (!busca || String(nomeRegistroGestao(x)).toLowerCase()
           .includes(busca) ||
-          codigoProdutoCasa(x).toLowerCase().includes(busca)) &&
+          String(x.codigo_slug || '').includes(busca) ||
+          String(x.slug || '').toLowerCase().includes(busca)) &&
         (!fEstoque || (fEstoque === 'alerta' ? est != null && est <= 5
           : fEstoque === 'sem' ? est != null && est <= 0
           : fEstoque === 'baixo' ? est != null && est > 0 && est <= 5
@@ -3733,9 +3756,7 @@ async function renderGestaoOutraLoja(loja) {
           '</strong><br><small>' + esc(x.categoria || x.category ||
           x.type || x.subcategory || '') + '</small>'],
         ...(ehCasa ? [
-          ['Código do produto', (x) => codigoProdutoCasa(x)
-            ? '<code>' + esc(codigoProdutoCasa(x)) + '</code>'
-            : '<span class="estado e-espera">falta cadastrar</span>'],
+          ['Código do produto', (x) => estadoCodigoCasa(x)],
           ['Margem', (x) => margemProdutoCasa(x, margensCasa)],
         ] : []),
         ['Preço', (x) => precoRegistroGestao(loja, x)],
@@ -3770,6 +3791,7 @@ async function renderGestaoOutraLoja(loja) {
             copia.nome = String(copia.nome) + ' (cópia)';
             copia.slug = String(copia.slug || '') + '-copia';
             copia.codigo_produto = ''; copia.codigo_logzz = '';
+            copia.codigo_configurado = false;
             copia.ativo = false;
           } else if (loja === 'invistatop01') {
             copia.title = String(copia.title) + ' (cópia)';

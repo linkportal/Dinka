@@ -93,6 +93,7 @@ function ok(nome, fn) {
       'glo-assunto-configuracoes','glo-assunto-margem',
       'glo-assunto-pedidos','loja_config','margem_produtos',
       'pedidos_casa','Código do produto (Código Logzz)',
+      'Código cadastrado ✓','estadoCodigoCasa','Código Logzz novo',
       'margemProdutoCasa','sem margem cadastrada',
       'Admin antigo segue no ar'])
       assert(html.includes(trecho), 'faltou: ' + trecho);

@@ -108,16 +108,23 @@ para massa na origem, duplicar inativo, exportar CSV e **“Ver e ajustar”** e
 produto/imóvel. Cada loja usa seu campo certo (Kaiross em centavos por dentro,
 Logzz preço/estoque, Invista valor do imóvel).
 
-### 2.6 Casa Prática completa (v1.7.0, Admin absorvido)
+### 2.6 Casa Prática completa (v1.7.0; código v1.7.1)
 
 Seletor de loja → **Casa Prática**. Quatro assuntos, tudo escrevendo na
 origem (site casapratica01 0.7.0); o Admin do casapratica01 continua no
 ar, nada foi desativado:
 
-- **Produtos** (`produtos`): lista com **Código do produto** (o “Código
-  Logzz”; “falta cadastrar” quando vazio) e **Margem** visíveis.
-  “Ver e ajustar” abre formulário em campos (nome, slug, código,
-  categoria, preço, frete, pagamento, checkout, imagem, ordem, ativo).
+- **Produtos** (`produtos`): lista com **Código do produto** só como
+  estado — **“Código cadastrado ✓”** ou “falta cadastrar” (o valor
+  mora na `configurar` do casapratica01 e nunca aparece aqui; estado
+  lido de `AdminCasa.produtos` via binding+secret) — e **Margem**
+  (join com `margem_produtos` pelo slug curto; próprio sem custo
+  levantado mostra “margem a levantar”). “Ver e ajustar” abre
+  formulário em campos (nome, slug, categoria, preço, frete,
+  pagamento, checkout, imagem, ordem, ativo) com campo “Código Logzz
+  novo” vazio: colar um código testa e salva na origem por
+  `Api.salvarCodigo` (recusado = nada salvo); vazio mantém o atual.
+  Código nunca é coluna da tabela `produtos`.
 - **Configurações** (`loja_config`): configuração da loja em campos,
   sem JSON cru. Chave com cara de segredo não mostra o valor.
 - **Margem** (`margem_produtos`): margem/comissão por produto em

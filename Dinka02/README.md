@@ -39,12 +39,16 @@ definir) ·
 configurar/credenciais, restaurar por id sem apagar, diagnose de
 contagens, aviso de 7 dias, baixar código .zip do GitHub) ·
 Canais e Contenção (Casa Prática com site casapratica01, marketplaces, 4 sites tipo Wix) ·
-**Gestão das Lojas → Casa Prática completa (v1.7.0)**: Admin dela
-absorvido nos assuntos Produtos/Configurações/Margem/Pedidos
-(tabelas `produtos`/`loja_config`/`margem_produtos`/`pedidos_casa`
-da origem casapratica01 0.7.0), código do produto e margem
-visíveis, formulários em campos sem JSON cru, salvar escreve na
-origem — Admin do casapratica01 segue no ar, não desativado ·
+**Gestão das Lojas → Casa Prática completa (v1.7.0; código
+v1.7.1)**: Admin dela absorvido nos assuntos
+Produtos/Configurações/Margem/Pedidos (tabelas
+`produtos`/`loja_config`/`margem_produtos`/`pedidos_casa` da
+origem casapratica01), estado do código sem valor ("Código
+cadastrado ✓", lido de `AdminCasa.produtos`; código novo salvo
+por `Api.salvarCodigo` da origem, nunca coluna de `produtos`) e
+margem por join visíveis, formulários em campos sem JSON cru,
+salvar escreve na origem — Admin do casapratica01 segue no ar,
+não desativado ·
 Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca
 exibido). Erro fica fixo e copiável; sucesso some em 6 segundos.
 

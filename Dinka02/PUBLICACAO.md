@@ -454,3 +454,34 @@ criada lá; e `produtos` ainda não tem coluna
 `codigo_produto`/`codigo_logzz`, então o código aparece na tela
 mas salvar avisa que não gravou (nunca finge). Testes:
 gestao-outras 30 (9 novos Casa), suíte completa verde.
+
+## 1.7.1 — Código Casa Prática pelo caminho certo (30/12/2026)
+Correção da pendência da 1.7.0: o código real mora na
+`configurar` do casapratica01 (`CODIGO_LOGZZ_<curto>`), nunca em
+coluna de `produtos`. Gestão Casa Prática agora lê
+`AdminCasa.produtos` via binding `API_CASAPRATICA01` + secret
+`CASAPRATICA_ADMIN_TOKEN` e mostra só o estado sem valor —
+**"Código cadastrado ✓"** / falta cadastrar (campo da tela nasce
+vazio: "Código Logzz novo, só cole se for trocar"); código colado
+é testado e salvo na origem por `Api.salvarCodigo` (recusado =
+422 e nada do produto é salvo; vazio mantém o atual), sem enviar
+`codigo_produto`/`codigo_logzz` p/ a tabela. Margem por join
+`margem_produtos` × produto pelo slug curto
+(aspirador/progressiva/barbeador): afiliado margem = comissão
+(Aspirador R$56/40%, Progressiva R$67,50/45%); próprio sem custo
+levantado (Barbeador) mostra "margem a levantar". Sincronização
+garante `pedidos_casa` criada na origem via `AdminCasa.pedidos`
+antes da leitura.
+Publicado: health 1.7.1 neon conectado. Sincronização ao vivo
+completa, sem erros: produtos=3, loja_config=1,
+margem_produtos=3, pedidos_casa=0 — **os 3 códigos cadastrados
+✓** (aspirador/progressiva/barbeador, estado sem valor).
+Escrita reversível provada sem resíduo: produto inativo de teste
+criado (id 14, codigo_configurado=false), editado, lido e
+apagado; margem dele criada/apagada; configuração regravada com
+o mesmo valor; contagens antes=depois e catálogo unificado com
+os 3 reais. Salvar código em si é coberto em teste unitário
+(fake de `Api.salvarCodigo`: aceito salva sem coluna, recusado
+422 com produto intacto) — código falso não é testado em produto
+real. Testes: gestao-outras 36, suíte completa verde (20
+arquivos).
