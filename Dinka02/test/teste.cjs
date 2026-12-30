@@ -88,7 +88,13 @@ function ok(nome, fn) {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     for (const trecho of ['Dashboard','Lojas','Marketplaces','Produtos','CRM','ERP',
       'Orquestrador de Publicações','Canais','Contenção','Admin Configurações',
-      'Casa Prática','Sem aprovação, nada sai','Onde pegar'])
+      'Casa Prática','Sem aprovação, nada sai','Onde pegar',
+      // v1.7.0 absorção Admin Casa Prática na Gestão das Lojas
+      'glo-assunto-configuracoes','glo-assunto-margem',
+      'glo-assunto-pedidos','loja_config','margem_produtos',
+      'pedidos_casa','Código do produto (Código Logzz)',
+      'margemProdutoCasa','sem margem cadastrada',
+      'Admin antigo segue no ar'])
       assert(html.includes(trecho), 'faltou: ' + trecho);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     scripts.forEach((s) => new Function(s));

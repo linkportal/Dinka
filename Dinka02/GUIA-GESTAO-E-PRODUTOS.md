@@ -108,6 +108,27 @@ para massa na origem, duplicar inativo, exportar CSV e **“Ver e ajustar”** e
 produto/imóvel. Cada loja usa seu campo certo (Kaiross em centavos por dentro,
 Logzz preço/estoque, Invista valor do imóvel).
 
+### 2.6 Casa Prática completa (v1.7.0, Admin absorvido)
+
+Seletor de loja → **Casa Prática**. Quatro assuntos, tudo escrevendo na
+origem (site casapratica01 0.7.0); o Admin do casapratica01 continua no
+ar, nada foi desativado:
+
+- **Produtos** (`produtos`): lista com **Código do produto** (o “Código
+  Logzz”; “falta cadastrar” quando vazio) e **Margem** visíveis.
+  “Ver e ajustar” abre formulário em campos (nome, slug, código,
+  categoria, preço, frete, pagamento, checkout, imagem, ordem, ativo).
+- **Configurações** (`loja_config`): configuração da loja em campos,
+  sem JSON cru. Chave com cara de segredo não mostra o valor.
+- **Margem** (`margem_produtos`): margem/comissão por produto em
+  campos (slug/código, comissão % e R$, margem % e R$, custo) —
+  comparação interna, nunca aparece na vitrine.
+- **Pedidos** (`pedidos_casa`): pedidos em campos; ajustar o estado
+  grava na origem.
+
+“Sincronizar tudo da origem” traz as 4 tabelas; se alguma ainda não
+existir na origem, a tela nomeia a falta e sincroniza o resto.
+
 ---
 
 ## 3) Marketplaces — publicar produto

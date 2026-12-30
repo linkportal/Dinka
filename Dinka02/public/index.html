@@ -3396,9 +3396,10 @@ const MODELO_NOVO_GESTAO = {
   logzz02: { nome: '', descricao: '', preco: 0, preco_promocional: null,
     estoque: 0, categoria: '', imagem_url: '', ativo: true,
     comissao_percentual: null },
-  casapratica01: { slug: '', nome: '', descricao: '', preco: 0,
+  casapratica01: { slug: '', nome: '', codigo_produto: '',
+    categoria: '', descricao: '', preco: 0, preco_original: null,
     frete_gratis: true, pagamento: 'na entrega', checkout_url: '',
-    ativo: true, ordem: 0 },
+    imagem_url: '', ativo: true, ordem: 0 },
   invistatop01: { title: '', location: '', type: 'residential',
     description: '', image_url: '', total_value: 0, token_price: 0,
     total_tokens: 1, tokens_sold: 0, yield_annual: 0, appreciation: 0,
@@ -3416,6 +3417,32 @@ function precoRegistroGestao(loja, x) {
       ' (token ' + moeda(x.token_price) + ')';
   return x.preco == null ? '—' : moeda(x.preco);
 }
+// Casa Prática (Admin absorvido v1.7.0): código do produto e
+// margem visíveis na lista; margem vem de margem_produtos (join
+// por produto_id/slug/código/nome) ou dos campos do próprio produto.
+function codigoProdutoCasa(x) {
+  return String((x && (x.codigo_produto || x.codigo_logzz ||
+    x.codigo)) || '');
+}
+function margemProdutoCasa(x, margens) {
+  const m = (margens || []).find((r) =>
+    (r.produto_id != null && String(r.produto_id) === String(x.id)) ||
+    (r.produto_slug && r.produto_slug === x.slug) ||
+    (r.slug && r.slug === x.slug) ||
+    (codigoProdutoCasa(x) && codigoProdutoCasa(r) ===
+      codigoProdutoCasa(x)) ||
+    ((r.produto_nome || r.produto || r.nome) &&
+      (r.produto_nome || r.produto || r.nome) === x.nome)) || x;
+  const pct = m.margem_percentual ?? m.comissao_percentual ??
+    m.percentual ?? m.margem_porcentagem;
+  const valor = m.margem_valor ?? m.comissao_valor ?? m.comissao ??
+    m.margem;
+  const partes = [];
+  if (pct != null && pct !== '') partes.push(fmtPct(pct));
+  if (valor != null && valor !== '') partes.push(moeda(valor));
+  return partes.length ? partes.join(' · ')
+    : '<span class="estado e-espera">sem margem cadastrada</span>';
+}
 async function renderGestaoOutraLoja(loja) {
   const [lojasR, resumo] = await Promise.all([
     ObjetoGestaoOutras.lojas(), ObjetoGestaoOutras.resumo(loja)]);
@@ -3425,13 +3452,27 @@ async function renderGestaoOutraLoja(loja) {
   const categoriasR = meta.categorias
     ? await ObjetoGestaoOutras.tabela(loja, meta.categorias)
     : { registros: [] };
+  const ehCasa = loja === 'casapratica01';
+  const margensCasa = ehCasa
+    ? (await ObjetoGestaoOutras.tabela(loja, 'margem_produtos')
+        .catch(() => ({ registros: [] }))).registros : [];
   tela().innerHTML = cabecalho('Gestão das Lojas — ' + meta.nome,
     'Controle absorvido da ' + meta.nome + ' (' + meta.versao_origem +
-    '): ' + String(meta.rotulo_principal || '').toLowerCase() +
-    ', categorias e pedidos. Salvar aqui escreve na origem ' +
-    '(banco da loja); a vitrine continua vendendo e o Admin antigo ' +
-    'segue no ar.') +
+    '): ' + (ehCasa
+      ? 'Produtos, Configurações, Margem e Pedidos (tabelas ' +
+        'produtos, loja_config, margem_produtos e pedidos_casa), ' +
+        'com código do produto e margem visíveis. '
+      : String(meta.rotulo_principal || '').toLowerCase() +
+        ', categorias e pedidos. ') +
+    'Salvar aqui escreve na origem (banco da loja); a vitrine ' +
+    'continua vendendo e o Admin antigo segue no ar (não foi ' +
+    'desativado).') +
     seletorLojaGestao(loja) +
+    (ehCasa && meta.assuntos
+      ? '<p class="explica">Assuntos: ' + meta.assuntos.map((a) =>
+          '<a href="#glo-assunto-' + esc(a.chave) + '">' +
+          esc(a.rotulo) + '</a> (' + esc(a.tabela) + ')')
+          .join(' · ') + '</p>' : '') +
     (meta.token_configurado ? '' : meta.leitura_publica
       ? '<p class="explica">Leitura dos produtos do catálogo ' +
         'público real do site casapratica01 (a reserva verificada ' +
@@ -3446,7 +3487,8 @@ async function renderGestaoOutraLoja(loja) {
     ' tabelas, ' + resumo.total_registros + ' registros</strong>. ' +
     '<button id="glo-sincronizar">Sincronizar tudo da origem</button> ' +
     '<span id="glo-sinc-estado"></span></p>' +
-    '<h3>' + esc(meta.rotulo_principal) + ' (' + produtos.length + ')</h3>' +
+    '<h3 id="glo-assunto-produtos">' + esc(meta.rotulo_principal) +
+    ' (' + produtos.length + ')</h3>' +
     '<p>Busca, filtro de estoque, ordenação, seleção em massa, ' +
     'duplicar e exportar CSV — escrevendo na origem. Importar CSV ' +
     'fica na tela Produtos (catálogo) e na Gestão Motos03.</p>' +
@@ -3478,7 +3520,22 @@ async function renderGestaoOutraLoja(loja) {
     '<span id="glo-massa-estado"></span></div>' +
     '<div id="glo-lista"></div>' +
     '<div id="glo-detalhe"></div>' +
-    '<h3>Categorias</h3>' + (meta.categorias
+    (ehCasa
+      ? '<h3 id="glo-assunto-configuracoes">Configurações ' +
+        '(loja_config)</h3><p class="explica">Configuração da ' +
+        'loja em campos (sem JSON cru): salvar escreve na origem ' +
+        'casapratica01. Chave com cara de segredo não mostra o ' +
+        'valor aqui.</p><div id="glo-casa-config"></div>' +
+        '<h3 id="glo-assunto-margem">Margem (margem_produtos)</h3>' +
+        '<p class="explica">Margem/comissão por produto em campos ' +
+        '(sem JSON cru), comparação interna — nunca vai para a ' +
+        'vitrine. Salvar escreve na origem.</p>' +
+        '<div id="glo-casa-margem"></div>' +
+        '<h3 id="glo-assunto-pedidos">Pedidos (pedidos_casa)</h3>' +
+        '<p class="explica">Pedidos da loja em campos; ajustar o ' +
+        'estado aqui grava na origem.</p>' +
+        '<div id="glo-casa-pedidos"></div>'
+      : '<h3>Categorias</h3>') + (meta.categorias
       ? tabela([['Nome', (c) => '<strong>' + esc(c.name) + '</strong>'],
           ['Slug', (c) => esc(c.slug || '')],
           ['', (c) => '<button data-glo-cat-editar="' + esc(c.id) +
@@ -3490,6 +3547,7 @@ async function renderGestaoOutraLoja(loja) {
         '<label>Nome da categoria <input name="name" required></label>' +
         '<label>Slug (vazio = automático) <input name="slug"></label>' +
         '<button>Salvar categoria na origem</button></form>'
+      : ehCasa ? ''
       : '<p class="explica">' + esc(meta.nota_categorias || '') + '</p>') +
     '<h3>Todas as tabelas da loja</h3>' +
     '<p>Pedidos (' + esc(meta.pedidos) + ') e o resto: escolha a ' +
@@ -3509,12 +3567,90 @@ async function renderGestaoOutraLoja(loja) {
     try {
       estado.textContent = 'sincronizando da origem...';
       const r = await ObjetoGestaoOutras.sincronizar(loja);
-      Mensagem.ok('Sincronização completa: ' + r.total_registros +
-        ' registros da ' + meta.nome + '.');
+      const faltas = Object.entries(r.erros || {});
+      if (faltas.length)
+        Mensagem.erro('Sincronização parcial: ' + r.total_registros +
+          ' registros da ' + meta.nome + '. Não sincronizou: ' +
+          faltas.map(([t, e]) => t + ' (' + e + ')').join(' | '));
+      else Mensagem.ok('Sincronização completa: ' +
+        r.total_registros + ' registros da ' + meta.nome + '.');
       TELAS.gestao();
     } catch (e) { estado.textContent = ''; Mensagem.erro(e.message); }
   };
+  const editarCasa = (registro) => {
+    const caixa = document.getElementById('glo-detalhe');
+    const x = Object.assign({}, MODELO_NOVO_GESTAO.casapratica01,
+      registro || {});
+    const campo = (nome, rotulo, valor, tipo, extra) =>
+      '<label>' + rotulo + ' <input name="' + nome + '" type="' +
+      (tipo || 'text') + '" value="' + esc(valor ?? '') + '"' +
+      (extra || '') + '></label>';
+    const simNao = (nome, rotulo, valor) =>
+      '<label>' + rotulo + ' <select name="' + nome + '">' +
+      '<option value="sim"' + (valor ? ' selected' : '') +
+      '>sim</option><option value="nao"' + (!valor ? ' selected' : '') +
+      '>não</option></select></label>';
+    caixa.innerHTML = '<h4>' + (registro && registro.id
+      ? 'Produto ' + esc(registro.id) + ' — ' + esc(x.nome)
+      : 'Novo produto') + ' (Casa Prática)</h4>' +
+      '<form class="grade" id="glo-casa-produto-form">' +
+      campo('nome', 'Nome', x.nome, 'text', ' required') +
+      campo('slug', 'Slug (endereço)', x.slug) +
+      campo('codigo_produto', 'Código do produto (Código Logzz)',
+        codigoProdutoCasa(x)) +
+      campo('categoria', 'Categoria', x.categoria) +
+      '<label class="largo">Descrição <textarea name="descricao" ' +
+      'rows="3">' + esc(x.descricao || '') + '</textarea></label>' +
+      campo('preco', 'Preço (R$)', x.preco, 'number',
+        ' step="0.01" min="0"') +
+      campo('preco_original', 'Preço original (R$)',
+        x.preco_original, 'number', ' step="0.01" min="0"') +
+      simNao('frete_gratis', 'Frete grátis', x.frete_gratis) +
+      campo('pagamento', 'Pagamento', x.pagamento) +
+      campo('checkout_url', 'Link do checkout', x.checkout_url,
+        'url') +
+      campo('imagem_url', 'Imagem (URL)', x.imagem_url, 'url') +
+      campo('ordem', 'Ordem na vitrine', x.ordem, 'number') +
+      simNao('ativo', 'Ativo (vendendo)', x.ativo !== false) +
+      '<p class="explica">Margem/comissão deste produto: ' +
+      margemProdutoCasa(x, margensCasa) +
+      ' — ajuste no assunto Margem (margem_produtos), logo abaixo.' +
+      '</p><div class="largo"><button>Salvar produto na origem' +
+      '</button>' + (registro && registro.id
+        ? ' <button type="button" id="glo-casa-excluir">Excluir ' +
+          'produto na origem</button>' : '') + '</div></form>';
+    caixa.scrollIntoView();
+    ligarFormulario('glo-casa-produto-form', async (d) => {
+      const numero = (v) => v === '' || v == null ? null
+        : Number(String(v).replace(',', '.'));
+      const salvoCasa = await ObjetoGestaoOutras.salvarProduto(loja, {
+        id: (registro && registro.id) || undefined,
+        dados: { nome: d.nome, slug: d.slug,
+          codigo_produto: d.codigo_produto,
+          categoria: d.categoria, descricao: d.descricao,
+          preco: numero(d.preco),
+          preco_original: numero(d.preco_original),
+          frete_gratis: d.frete_gratis === 'sim',
+          pagamento: d.pagamento, checkout_url: d.checkout_url,
+          imagem_url: d.imagem_url,
+          ordem: Math.trunc(numero(d.ordem) || 0),
+          ativo: d.ativo === 'sim' } });
+      if (salvoCasa.aviso_codigo) Mensagem.erro(salvoCasa.aviso_codigo);
+      else Mensagem.ok('Produto salvo na origem (vitrine atualiza).');
+      TELAS.gestao();
+    });
+    const btnExcluirCasa = document.getElementById('glo-casa-excluir');
+    if (btnExcluirCasa) btnExcluirCasa.onclick = async () => {
+      if (!confirm('Excluir este produto na origem (Casa Prática)?'))
+        return;
+      try {
+        await ObjetoGestaoOutras.excluirProduto(loja, registro.id);
+        Mensagem.ok('Produto excluído na origem.'); TELAS.gestao();
+      } catch (e) { Mensagem.erro(e.message); }
+    };
+  };
   const editar = (registro) => {
+    if (ehCasa) return editarCasa(registro);
     const caixa = document.getElementById('glo-detalhe');
     caixa.innerHTML = '<h4>' + (registro && registro.id
       ? esc(meta.rotulo_principal) + ' ' + esc(registro.id)
@@ -3564,7 +3700,8 @@ async function renderGestaoOutraLoja(loja) {
     filtradosGlo = produtos.filter((x) => {
       const est = estoqueNumGlo(x);
       return (!busca || String(nomeRegistroGestao(x)).toLowerCase()
-          .includes(busca)) &&
+          .includes(busca) ||
+          codigoProdutoCasa(x).toLowerCase().includes(busca)) &&
         (!fEstoque || (fEstoque === 'alerta' ? est != null && est <= 5
           : fEstoque === 'sem' ? est != null && est <= 0
           : fEstoque === 'baixo' ? est != null && est > 0 && est <= 5
@@ -3595,6 +3732,12 @@ async function renderGestaoOutraLoja(loja) {
         ['Nome', (x) => '<strong>' + esc(nomeRegistroGestao(x)) +
           '</strong><br><small>' + esc(x.categoria || x.category ||
           x.type || x.subcategory || '') + '</small>'],
+        ...(ehCasa ? [
+          ['Código do produto', (x) => codigoProdutoCasa(x)
+            ? '<code>' + esc(codigoProdutoCasa(x)) + '</code>'
+            : '<span class="estado e-espera">falta cadastrar</span>'],
+          ['Margem', (x) => margemProdutoCasa(x, margensCasa)],
+        ] : []),
         ['Preço', (x) => precoRegistroGestao(loja, x)],
         ['Estoque/tokens', (x) => seloEstoque(
           estoqueNumGlo(x) == null ? null : Number(estoqueNumGlo(x)))],
@@ -3626,6 +3769,7 @@ async function renderGestaoOutraLoja(loja) {
           } else if (loja === 'casapratica01') {
             copia.nome = String(copia.nome) + ' (cópia)';
             copia.slug = String(copia.slug || '') + '-copia';
+            copia.codigo_produto = ''; copia.codigo_logzz = '';
             copia.ativo = false;
           } else if (loja === 'invistatop01') {
             copia.title = String(copia.title) + ' (cópia)';
@@ -3823,6 +3967,78 @@ async function renderGestaoOutraLoja(loja) {
   };
   document.getElementById('glo-registro-novo').onclick = () =>
     abrirRegistro(document.getElementById('glo-tabela').value, null);
+  if (ehCasa) {
+    // Assuntos Configurações/Margem/Pedidos: CRUD genérico em
+    // campos (montarCrud) escrevendo na origem casapratica01
+    // pelas rotas genéricas existentes da gestão.
+    const adaptadorCasa = {
+      tabela: (nome) => ObjetoGestaoOutras.tabela(loja, nome),
+      registro: (nome, corpo) =>
+        ObjetoGestaoOutras.registro(loja, nome, corpo),
+    };
+    const baseCasa = { adaptador: adaptadorCasa,
+      origemNome: 'Casa Prática (casapratica01)',
+      camposDinamicos: true, colunasDinamicas: true,
+      somentePreenchidos: true };
+    montarCrud(Object.assign({}, baseCasa, {
+      tabela: 'loja_config', titulo: 'Configurações da loja',
+      rotuloNovo: 'Nova configuração',
+      campos: [['nome', 'Nome da loja', 'texto'],
+        ['site', 'Site', 'url'], ['email', 'E-mail', 'email'],
+        ['telefone', 'Telefone/WhatsApp', 'texto'],
+        ['endereco', 'Endereço', 'texto'],
+        ['cidade', 'Cidade', 'texto'], ['estado', 'Estado', 'texto'],
+        ['cep', 'CEP', 'texto'],
+        ['observacoes', 'Observações', 'textarea']],
+      novo: { nome: '' },
+      colunas: [['Nome', (x) => esc(x.nome || x.chave || '')],
+        ['Site', (x) => esc(x.site || '')],
+        ['E-mail', (x) => esc(x.email || '')],
+        ['Cidade/UF', (x) => esc([x.cidade, x.estado]
+          .filter(Boolean).join('/'))]],
+    }), 'glo-casa-config');
+    montarCrud(Object.assign({}, baseCasa, {
+      tabela: 'margem_produtos', titulo: 'Margem dos produtos',
+      rotuloNovo: 'Nova margem',
+      campos: [['slug', 'Slug do produto', 'texto'],
+        ['produto', 'Produto', 'texto'],
+        ['preco', 'Preço (R$)', 'moeda'],
+        ['comissao', 'Comissão (R$)', 'moeda'],
+        ['custo_fornecedor', 'Custo do fornecedor (R$)', 'moeda'],
+        ['frete', 'Frete (R$)', 'moeda'],
+        ['taxa', 'Taxa (R$)', 'moeda'],
+        ['devolucao', 'Devolução (R$)', 'moeda'],
+        ['anuncio', 'Anúncio (R$)', 'moeda'],
+        ['tipo_venda', 'Tipo de venda', 'texto'],
+        ['decisao', 'Decisão', 'texto'],
+        ['observacao', 'Observação', 'texto']],
+      novo: { slug: '', produto: '' },
+      colunas: [['Produto', (x) => esc(x.produto || x.produto_nome ||
+          x.nome || x.slug || '')],
+        ['Slug', (x) => esc(x.slug || '')],
+        ['Comissão', (x) => x.comissao == null ? '—'
+          : moeda(x.comissao)],
+        ['Custo fornecedor', (x) => x.custo_fornecedor == null
+          ? '—' : moeda(x.custo_fornecedor)],
+        ['Margem', (x) => margemProdutoCasa(x, [x])]],
+    }), 'glo-casa-margem');
+    montarCrud(Object.assign({}, baseCasa, {
+      tabela: 'pedidos_casa', titulo: 'Pedidos',
+      rotuloNovo: 'Novo pedido',
+      campos: [['produto_nome', 'Produto', 'texto'],
+        ['cliente_nome', 'Cliente', 'texto'],
+        ['telefone', 'Telefone/WhatsApp', 'texto'],
+        ['valor', 'Valor (R$)', 'moeda'],
+        ['estado', 'Estado', 'texto'],
+        ['observacao', 'Observação', 'textarea']],
+      novo: { estado: 'novo' },
+      colunas: [['Pedido', (x) => esc(x.id ?? '')],
+        ['Produto', (x) => esc(x.produto_nome || x.produto || '')],
+        ['Cliente', (x) => esc(x.cliente_nome || x.nome || '')],
+        ['Valor', (x) => x.valor == null ? '—' : moeda(x.valor)],
+        ['Estado', (x) => seloEstado(x.estado || x.status || '')]],
+    }), 'glo-casa-pedidos');
+  }
 }
 
 
@@ -3869,6 +4085,26 @@ const ROTULOS_CAMPOS = {
   thumbnail: 'Miniatura (URL)', sort_order: 'Ordem',
   is_default: 'É o padrão', key: 'Chave', value: 'Valor',
   estoque: 'Estoque', stock: 'Estoque', total: 'Total',
+  codigo_produto: 'Código do produto (Código Logzz)',
+  codigo_logzz: 'Código do produto (Código Logzz)',
+  produto_slug: 'Slug do produto', produto_id: 'ID do produto',
+  produto_nome: 'Produto', cliente_nome: 'Cliente',
+  margem: 'Margem', margem_percentual: 'Margem (%)',
+  margem_valor: 'Margem (R$)', comissao: 'Comissão (R$)',
+  comissao_percentual: 'Comissão (%)',
+  comissao_valor: 'Comissão (R$)', chave: 'Chave',
+  frete_gratis: 'Frete grátis', pagamento: 'Pagamento',
+  custo_fornecedor: 'Custo do fornecedor (R$)',
+  tipo_venda: 'Tipo de venda', decisao: 'Decisão',
+  devolucao: 'Devolução (R$)', anuncio: 'Anúncio (R$)',
+  taxa: 'Taxa (R$)', frete: 'Frete (R$)', produto: 'Produto',
+  razao_social: 'Razão social', cnpj_cpf: 'CNPJ/CPF',
+  inscricao_estadual: 'Inscrição estadual',
+  inscricao_municipal: 'Inscrição municipal',
+  regime_tributario: 'Regime tributário', nf_emitir: 'Emitir NF',
+  nf_ambiente: 'Ambiente NF', nf_serie: 'Série NF',
+  observacoes: 'Observações', cidade: 'Cidade', cep: 'CEP',
+  checkout_url: 'Link do checkout', ordem: 'Ordem',
   pedidos: 'Pedidos', produtos: 'Produtos', fornecedor: 'Fornecedor',
 };
 function rotuloCampo(chave) {
@@ -4075,29 +4311,44 @@ function camposDinamicosDe(registros, reserva) {
   for (const r of registros)
     for (const k of Object.keys(r || {}))
       if (!chaves.includes(k) &&
-          !['id', 'created_at', 'updated_at', 'dados'].includes(k))
+          !['id', 'created_at', 'updated_at', 'criado_em',
+            'atualizado_em', 'dados', 'valor_oculto'].includes(k) &&
+          !/(token|secret|senha|password|api_?key)/i.test(k))
         chaves.push(k);
   if (!chaves.length) return reserva || [];
   return chaves.slice(0, 14).map((k) => {
     const exemplo = registros.map((r) => r[k])
       .find((v) => v != null && v !== '');
-    const tipo = typeof exemplo === 'boolean' ? 'simnao'
+    const tipo = exemplo && typeof exemplo === 'object' ? 'json'
+      : typeof exemplo === 'boolean' ? 'simnao'
       : typeof exemplo === 'number' ? 'numero'
       : typeof exemplo === 'string' && exemplo.length > 90 ? 'textarea'
-      : /(_at$|date|data)/.test(k) ? 'data'
+      : /(_at$|date|data|_em$)/.test(k) ? 'data'
       : /(url|link|site)/.test(k) ? 'url'
+      : /(percentual|porcentagem)/.test(k) ? 'percentual'
+      : /(preco|valor|custo|comissao|margem)/.test(k) ? 'moeda'
       : k.includes('email') ? 'email' : 'texto';
     return [k, rotuloCampo(k), tipo];
   });
 }
+function identidadeRegistroCrud(cfg, r) {
+  // Registro nem sempre tem id (loja_config pode ser chave/valor):
+  // identidade é id, senão chave/key, senão slug/nome.
+  for (const campo of ['id', 'chave', 'key', 'slug', 'nome'])
+    if (r && r[campo] != null && r[campo] !== '')
+      return { campo, valor: r[campo] };
+  return { campo: 'id', valor: r && r.id };
+}
 async function montarCrud(cfg, prefixo) {
   const caixa = document.getElementById(prefixo);
   if (!caixa) return;
+  const adaptador = cfg.adaptador || ObjetoTelas;
+  const origemNome = cfg.origemNome || 'Motos03';
   caixa.innerHTML = '<p class="explica">Carregando ' +
     esc(cfg.titulo.toLowerCase()) + ' do espelho…</p>';
   let registros = [];
   try {
-    const r = await ObjetoTelas.tabela(cfg.tabela);
+    const r = await adaptador.tabela(cfg.tabela);
     registros = (r.registros || []).map((x) =>
       cfg.normalizar ? cfg.normalizar(x) : x);
   } catch (e) {
@@ -4138,17 +4389,22 @@ async function montarCrud(cfg, prefixo) {
     if (dados.dados && typeof dados.dados === 'object')
       delete dados.dados;
     dados[cfg.desativar.campo] = cfg.desativar.valor;
-    await ObjetoTelas.registro(cfg.tabela,
-      { acao: 'update', dados, match: { id: registro.id } });
+    const identDes = identidadeRegistroCrud(cfg, registro);
+    await adaptador.registro(cfg.tabela,
+      { acao: 'update', dados,
+        match: { [identDes.campo]: identDes.valor } });
     Mensagem.ok('Desativado na origem. O registro continua guardado; ' +
       'reative editando quando quiser.');
     recarregar();
   };
   const excluirRegistro = async (registro) => {
-    if (!confirm('Excluir este registro NA ORIGEM (Motos03)?')) return;
+    if (!confirm('Excluir este registro NA ORIGEM (' + origemNome +
+        ')?')) return;
     try {
-      await ObjetoTelas.registro(cfg.tabela,
-        { acao: 'delete', match: { id: registro.id } });
+      const identExc = identidadeRegistroCrud(cfg, registro);
+      await adaptador.registro(cfg.tabela,
+        { acao: 'delete',
+          match: { [identExc.campo]: identExc.valor } });
       Mensagem.ok('Excluído na origem.');
       recarregar();
     } catch (e) {
@@ -4172,16 +4428,20 @@ async function montarCrud(cfg, prefixo) {
       '<p>' + filtrados.length + ' registro(s)' +
       (busca ? ' na busca' : '') + ' · lista do espelho, ' +
       'salvar/excluir escreve na origem.</p>' +
-      tabela(colunas.concat([['', (r) =>
-        '<button data-crud-editar="' + esc(r.id) + '">Editar</button> ' +
-        (cfg.desativar
-          ? '<button class="secundario" data-crud-desativar="' +
-            esc(r.id) + '">' + esc(cfg.desativar.rotulo || 'Desativar') +
-            '</button> ' : '') +
-        '<button class="secundario" data-crud-excluir="' + esc(r.id) +
-        '">Excluir</button>']]), filtrados);
-    const porId = (id) => registros.find(
-      (r) => String(r.id) === String(id));
+      tabela(colunas.concat([['', (r) => {
+        const ident = identidadeRegistroCrud(cfg, r).valor;
+        return '<button data-crud-editar="' + esc(ident) +
+          '">Editar</button> ' +
+          (cfg.desativar
+            ? '<button class="secundario" data-crud-desativar="' +
+              esc(ident) + '">' +
+              esc(cfg.desativar.rotulo || 'Desativar') +
+              '</button> ' : '') +
+          '<button class="secundario" data-crud-excluir="' +
+          esc(ident) + '">Excluir</button>';
+      }]]), filtrados);
+    const porId = (id) => registros.find((r) =>
+      String(identidadeRegistroCrud(cfg, r).valor) === String(id));
     caixa.querySelectorAll('[data-crud-editar]').forEach((b) => {
       b.onclick = () => abrirFormulario(porId(b.dataset.crudEditar));
     });
@@ -4200,11 +4460,12 @@ async function montarCrud(cfg, prefixo) {
     const [nome, rotulo, tipo, opts] = campo;
     const o = opts || {};
     const valor = registro ? registro[nome] : undefined;
-    const largo = o.largo || tipo === 'textarea';
+    const largo = o.largo || tipo === 'textarea' || tipo === 'json';
     let controle;
-    if (tipo === 'textarea') {
+    if (tipo === 'textarea' || tipo === 'json') {
       controle = '<textarea data-campo="' + nome + '" rows="5">' +
-        esc(valor == null ? '' : valor) + '</textarea>';
+        esc(valor == null ? '' : tipo === 'json'
+          ? JSON.stringify(valor, null, 2) : valor) + '</textarea>';
     } else if (tipo === 'select' || tipo === 'simnao') {
       let opcoes = tipo === 'simnao'
         ? [['sim', 'sim'], ['nao', 'não']]
@@ -4245,7 +4506,9 @@ async function montarCrud(cfg, prefixo) {
     const base = registro || cfg.novo || {};
     const caixaForm = document.getElementById(prefixo + '-form');
     caixaForm.innerHTML = '<h4>' + (registro
-      ? 'Editar registro ' + esc(registro.id) + ' — ' + esc(cfg.titulo)
+      ? 'Editar registro ' +
+        esc(identidadeRegistroCrud(cfg, registro).valor) +
+        ' — ' + esc(cfg.titulo)
       : esc(cfg.rotuloNovo || 'Novo') + ' — ' + esc(cfg.titulo)) +
       '</h4><form class="grade" id="' + prefixo + '-formulario">' +
       campos.map((c) => campoHtml(c, base)).join('') +
@@ -4278,7 +4541,8 @@ async function montarCrud(cfg, prefixo) {
         try {
           const dados = Object.assign({}, editando || {});
           delete dados.id; delete dados.created_at;
-          delete dados.updated_at;
+          delete dados.updated_at; delete dados.criado_em;
+          delete dados.atualizado_em; delete dados.valor_oculto;
           if (dados.dados && typeof dados.dados === 'object')
             delete dados.dados;
           for (const campo of campos) {
@@ -4301,6 +4565,10 @@ async function montarCrud(cfg, prefixo) {
               if (!Number.isFinite(valor))
                 throw new Error('"' + rotulo + '" precisa ser número.');
               dados[nome] = valor;
+            } else if (tipo === 'json') {
+              try { dados[nome] = JSON.parse(bruto); }
+              catch { throw new Error('"' + rotulo +
+                '" precisa ser JSON válido.'); }
             } else if (tipo === 'simnao') {
               dados[nome] = bruto === 'sim';
             } else {
@@ -4310,10 +4578,14 @@ async function montarCrud(cfg, prefixo) {
           if (cfg.somentePreenchidos)
             for (const k of Object.keys(dados))
               if (dados[k] == null) delete dados[k];
-          await ObjetoTelas.registro(cfg.tabela, editando
-            ? { acao: 'update', dados, match: { id: editando.id } }
+          const identSalvar = editando
+            ? identidadeRegistroCrud(cfg, editando) : null;
+          await adaptador.registro(cfg.tabela, editando
+            ? { acao: 'update', dados,
+                match: { [identSalvar.campo]: identSalvar.valor } }
             : { acao: 'insert', dados });
-          Mensagem.ok('Salvo na origem (Motos03). A lista foi ' +
+          Mensagem.ok('Salvo na origem (' + origemNome +
+            '). A lista foi ' +
             'relida do espelho atualizado.');
           recarregar();
         } catch (e) { Mensagem.erro(e.message); }

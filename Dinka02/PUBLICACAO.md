@@ -421,3 +421,36 @@ produtos na Gestão e na vitrine pública. Suíte completa verde
 ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs`
 (a verificação confere binding/token, canal vinculado, Facebook
 em_recurso, origem real e escrita sem resíduo).
+
+## 1.7.0 — Absorção do Admin Casa Prática na Gestão (30/12/2026)
+Gestão das Lojas → Casa Prática completa, no padrão do Motos03 e
+**sem desativar o Admin do casapratica01** (segue no ar): assuntos
+**Produtos** (`produtos`), **Configurações** (`loja_config`),
+**Margem** (`margem_produtos`) e **Pedidos** (`pedidos_casa`)
+escrevendo na origem pela API genérica existente
+(`/api/dados/:tabela`, binding `API_CASAPRATICA01` + secret
+`CASAPRATICA_ADMIN_TOKEN`), espelho em `espelho_outras_lojas`.
+Produto em formulário de campos com **código do produto** e
+**margem** visíveis na lista (margem de `margem_produtos` por
+slug/nome; "falta cadastrar"/"sem margem cadastrada" quando vazio);
+Configurações/Margem/Pedidos em CRUD genérico de campos
+(`montarCrud` generalizado com adaptador/origem/identidade por
+id|chave|slug), sem JSON cru. `loja_config` não leva valor de
+chave sensível p/ espelho/tela; `configurar` (chaves A–F) fora da
+gestão. Sincronização parcial nomeia a tabela que faltar sem
+travar as demais.
+Publicado: health 1.7.0 neon conectado. Sincronização ao vivo da
+origem casapratica01 0.7.0: produtos=3 (Aspirador R$139,99,
+Progressiva R$150, Barbeador R$159), loja_config=1,
+margem_produtos=3. Escrita teste reversível sem resíduo provada
+na publicação: produto inativo criado/editado/apagado, margem
+dele criada/apagada, configuração regravada com o mesmo valor;
+contagens antes=depois e catálogo unificado com os 3 reais.
+**Pendências da origem (não do Dinka02)**: `pedidos_casa` ainda
+não existe no banco do casapratica01 ("Tabela sem colunas no
+banco: pedidos_casa") — sincronização nomeia a falta e a
+verificação de publicação reprova nesse ponto até a tabela ser
+criada lá; e `produtos` ainda não tem coluna
+`codigo_produto`/`codigo_logzz`, então o código aparece na tela
+mas salvar avisa que não gravou (nunca finge). Testes:
+gestao-outras 30 (9 novos Casa), suíte completa verde.

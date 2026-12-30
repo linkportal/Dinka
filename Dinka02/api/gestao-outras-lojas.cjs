@@ -37,15 +37,21 @@
 // Bindings: API_KAIROSS01 e API_INVISTATOP01 já existem no
 // publicar.cjs; API_LOGZZ02 (service logzz02) entra junto — fetch
 // entre workers.dev da mesma conta dá 404, binding resolve.
-// Casa Prática (loja 13, site casapratica01 0.1.0 no ar desde
-// 29/12/2026): leitura dos produtos pelo catálogo público real do
-// site (/api/dados/produtos, via binding API_CASAPRATICA01); a
-// reserva verificada (Aspirador R$139,99, Progressiva R$150) só
-// entra se o site não responder. Escrita na origem com o secret
-// CASAPRATICA_ADMIN_TOKEN (letra A da configurar do Neon
-// casapratica01, banco casapratica01), traduzindo os campos da
-// gestão p/ o schema real dela (slug/descricao/frete_gratis/
-// pagamento/checkout_url/ordem) em dadosParaOrigemCasaPratica.
+// Casa Prática (loja 13, site casapratica01; v1.7.0 absorve o
+// Admin dela no mesmo padrão do Motos03, SEM desativar o Admin do
+// casapratica01): assuntos Produtos/Configurações/Margem/Pedidos
+// escrevendo na origem nas tabelas produtos/loja_config/
+// margem_produtos/pedidos_casa pela API genérica existente
+// (/api/dados/:tabela, via binding API_CASAPRATICA01 + secret
+// CASAPRATICA_ADMIN_TOKEN, letra A da configurar do Neon
+// casapratica01). Leitura dos produtos pelo catálogo público real
+// do site; a reserva verificada só entra se o site não responder.
+// Código do produto (codigo_produto/codigo_logzz) e margem
+// (margem_produtos) ficam visíveis na tela de gestão; tradução dos
+// campos do produto em dadosParaOrigemCasaPratica. Origem esperada
+// casapratica01 0.7.0 (loja_config/margem_produtos); se uma tabela
+// ainda não existir lá, a sincronização traz o resto e nomeia a
+// falta em `erros` (nunca finge que sincronizou).
 'use strict';
 
 const LOJAS = {
@@ -74,14 +80,25 @@ const LOJAS = {
       'categoria é o campo "categoria" de cada produto.',
   },
   casapratica01: {
-    nome: 'Casa Prática', versaoOrigem: '0.1.0 (casapratica01)',
+    nome: 'Casa Prática', versaoOrigem: '0.7.0 (casapratica01)',
     base: 'https://casapratica01.linkportal.workers.dev',
     binding: 'API_CASAPRATICA01', secret: 'CASAPRATICA_ADMIN_TOKEN',
     neonProjeto: 'casapratica01', neonBanco: 'casapratica01',
     tipo: 'casapratica', leituraPublica: true,
-    tabelas: ['produtos'],
+    tabelas: ['produtos', 'loja_config', 'margem_produtos',
+      'pedidos_casa'],
     principal: 'produtos', rotuloPrincipal: 'Produtos',
-    categorias: null, pedidos: null,
+    categorias: null, pedidos: 'pedidos_casa',
+    // Assuntos da absorção do Admin Casa Prática (tela de gestão):
+    // cada assunto é uma tabela genérica da origem, editável em
+    // campos (sem JSON cru) escrevendo na origem.
+    assuntos: [
+      { chave: 'produtos', rotulo: 'Produtos', tabela: 'produtos' },
+      { chave: 'configuracoes', rotulo: 'Configurações',
+        tabela: 'loja_config' },
+      { chave: 'margem', rotulo: 'Margem', tabela: 'margem_produtos' },
+      { chave: 'pedidos', rotulo: 'Pedidos', tabela: 'pedidos_casa' },
+    ],
     notaCategorias: 'Casa Prática não tem tabela de categorias: a ' +
       'categoria é o campo "categoria" de cada produto.',
   },
@@ -163,8 +180,29 @@ function normalizarProdutoCasaPratica(p, reservaVerificada) {
     (/na entrega/i.test(String(p.condicao || '')) ? 'na entrega' : ''));
   const condicao = String(p.condicao || [freteGratis ? 'frete grátis' : '',
     pagamento ? 'paga ' + pagamento : ''].filter(Boolean).join(', '));
-  return {
+  const extras = (p.dados && typeof p.dados === 'object')
+    ? p.dados : {};
+  const codigoProduto = p.codigo_produto || p.codigo_logzz ||
+    p.codigo || p.hash_produto || extras.codigo_produto ||
+    extras.codigo_logzz || '';
+  const numeroOuNulo = (v) => v != null && Number.isFinite(Number(v))
+    ? Number(v) : null;
+  const daOrigem = {};
+  for (const [k, v] of Object.entries(p))
+    if (v == null || typeof v !== 'object') daOrigem[k] = v;
+  return Object.assign(daOrigem, {
     id: p.id != null ? p.id : (p.origem_id || slug(p.nome || p.name)),
+    // Código do produto (o "Código Logzz" do painel, quando
+    // cadastrado na origem) e margem/comissão: visíveis na gestão.
+    codigo_produto: String(codigoProduto || ''),
+    codigo_logzz: String(p.codigo_logzz || codigoProduto || ''),
+    margem: numeroOuNulo(p.margem ?? extras.margem),
+    margem_percentual: numeroOuNulo(
+      p.margem_percentual != null ? p.margem_percentual
+        : p.margem_porcentagem),
+    margem_valor: numeroOuNulo(p.margem_valor),
+    custo: numeroOuNulo(p.custo),
+    imagem_url: String(p.imagem_url || p.image_url || p.imagem || ''),
     slug: String(p.slug || slug(p.nome || p.name || '')),
     nome: String(p.nome || p.name || p.titulo || p.title || ''),
     descricao: String(p.descricao || p.description || ''),
@@ -187,7 +225,7 @@ function normalizarProdutoCasaPratica(p, reservaVerificada) {
       origem_interna: 'Logzz02',
       site: 'https://casapratica01.linkportal.workers.dev/',
       reserva_verificada: Boolean(reservaVerificada) }),
-  };
+  });
 }
 // Gestão -> origem Casa Prática: só as colunas reais da tabela
 // produtos dela. Campo da gestão sem coluna (categoria, estoque,
@@ -219,7 +257,50 @@ function dadosParaOrigemCasaPratica(dados) {
     saida.ativo = d.ativo !== false && d.active !== false;
   if (d.ordem != null && Number.isFinite(Number(d.ordem)))
     saida.ordem = Math.trunc(Number(d.ordem));
+  // Código do produto e margem/comissão (Admin absorvido): só vão
+  // p/ a origem quando a tela mandou o campo; vazio limpa (null).
+  // Coluna que a origem ainda não tem cai no `dados` dela ou é
+  // descartada pela API genérica — nunca quebra o salvar.
+  for (const campo of ['categoria', 'imagem_url']) {
+    if (d[campo] !== undefined)
+      saida[campo] = d[campo] === '' || d[campo] === null
+        ? null : String(d[campo]);
+  }
+  // Código do produto nos dois nomes possíveis da origem
+  // (codigo_produto/codigo_logzz): a API genérica grava a coluna
+  // que existir e descarta a outra.
+  const codigo = d.codigo_produto !== undefined
+    ? d.codigo_produto : d.codigo_logzz;
+  if (codigo !== undefined) {
+    const valor = codigo === '' || codigo === null
+      ? null : String(codigo);
+    saida.codigo_produto = valor;
+    saida.codigo_logzz = valor;
+  }
+  if (saida.imagem_url !== undefined)
+    saida.imagem = saida.imagem_url;
+  for (const campo of ['preco_original', 'comissao', 'custo',
+      'margem', 'margem_percentual', 'margem_valor']) {
+    if (d[campo] !== undefined)
+      saida[campo] = d[campo] === '' || d[campo] === null ||
+        !Number.isFinite(Number(d[campo])) ? null : Number(d[campo]);
+  }
   return saida;
+}
+
+// loja_config é configuração da loja (nome, WhatsApp, textos...),
+// não a configurar A–F de chaves; mesmo assim, linha cuja chave
+// tenha cara de segredo não leva o valor p/ o espelho nem p/ a tela.
+function limparRegistroCasaPratica(tabela, linha) {
+  const limpa = limparSensivel(linha || {});
+  if (tabela === 'loja_config') {
+    const chave = String(limpa.chave || limpa.key || limpa.nome || '');
+    if (CHAVE_SENSIVEL.test(chave)) {
+      delete limpa.valor; delete limpa.value;
+      limpa.valor_oculto = true;
+    }
+  }
+  return limpa;
 }
 
 function criarGestaoOutrasLojas(deps) {
@@ -350,7 +431,10 @@ function criarGestaoOutrasLojas(deps) {
     }
     const r = await chamarOrigem(env, nome, 'GET',
       '/api/dados/' + tabela + '?limite=5000');
-    return Array.isArray(r) ? r : [];
+    const linhas = Array.isArray(r) ? r : [];
+    return loja.tipo === 'casapratica'
+      ? linhas.map((l) => limparRegistroCasaPratica(tabela, l))
+      : linhas;
   }
   async function sincronizarTabela(env, nome, tabela) {
     await garantirEspelho(env);
@@ -360,12 +444,27 @@ function criarGestaoOutrasLojas(deps) {
   async function sincronizarLoja(env, nome) {
     const loja = lojaDe(nome);
     const contagens = {};
-    for (const t of loja.tabelas)
-      contagens[t] = await sincronizarTabela(env, nome, t);
+    const erros = {};
+    for (const t of loja.tabelas) {
+      try {
+        contagens[t] = await sincronizarTabela(env, nome, t);
+      } catch (e) {
+        // Casa Prática: tabela nova (loja_config/margem_produtos)
+        // pode ainda não existir na origem — sincroniza o resto e
+        // nomeia a falta, em vez de travar produtos/pedidos.
+        // Produto (principal) falhando continua sendo erro duro.
+        if (loja.tipo !== 'casapratica' || t === loja.principal)
+          throw e;
+        erros[t] = e.message;
+        contagens[t] = 0;
+      }
+    }
+    const ok = !Object.keys(erros).length;
     await sql(env,
       'insert into sincronizacoes (fonte, estado, resumo) values ($1,$2,$3::jsonb)',
-      ['gestao-' + nome, 'ok', JSON.stringify(contagens)]).catch(() => []);
-    return { ok: true, loja: nome, contagens,
+      ['gestao-' + nome, ok ? 'ok' : 'parcial',
+       JSON.stringify({ contagens, erros })]).catch(() => []);
+    return { ok, loja: nome, contagens, erros,
       total_registros: Object.values(contagens)
         .reduce((s, n) => s + n, 0) };
   }
@@ -387,11 +486,28 @@ function criarGestaoOutrasLojas(deps) {
         tabela === 'produtos' && corpo.acao !== 'delete')
       ? dadosParaOrigemCasaPratica(corpo.dados || {})
       : limparSensivel(corpo.dados || {});
-    const r = await chamarOrigem(env, nome, 'POST',
+    let r = await chamarOrigem(env, nome, 'POST',
       '/api/dados/' + tabela,
       { acao: corpo.acao, dados: dadosOrigem, match: corpo.match });
-    await sincronizarTabela(env, nome, tabela);
-    return limparSensivel(r);
+    await sincronizarTabela(env, nome, tabela).catch((e) => {
+      // Escrita já foi na origem; se reler p/ o espelho falhar
+      // (ex.: tabela nova ainda sem leitura), não finge erro da
+      // escrita — devolve o resultado com o aviso nomeado.
+      if (nome !== 'casapratica01') throw e;
+      r = Array.isArray(r) ? r : [r];
+      r.aviso_espelho = e.message;
+    });
+    const limpar = nome === 'casapratica01'
+      ? (l) => limparRegistroCasaPratica(tabela, l)
+      : (l) => limparSensivel(l);
+    if (Array.isArray(r)) {
+      const limpas = r.map(limpar);
+      if (r.aviso_espelho) limpas.aviso_espelho = r.aviso_espelho;
+      return limpas;
+    }
+    const limpo = limpar(r);
+    if (r && r.aviso_espelho) limpo.aviso_espelho = r.aviso_espelho;
+    return limpo;
   }
   async function salvarPrincipal(env, nome, corpo) {
     const loja = lojaDe(nome);
@@ -411,7 +527,20 @@ function criarGestaoOutrasLojas(deps) {
       acao: corpo.id ? 'update' : 'insert', dados,
       match: corpo.id ? { id: corpo.id } : undefined });
     const linha = Array.isArray(r) ? r[0] : r;
-    return { id: (linha && linha.id) || corpo.id, registro: linha };
+    const saida = { id: (linha && linha.id) || corpo.id,
+      registro: linha };
+    // Código do produto: se a origem ainda não tem a coluna
+    // (codigo_produto/codigo_logzz), o salvar não pode fingir que
+    // gravou — avisa nomeado p/ a tela mostrar.
+    const codigoEnviado = dados.codigo_produto || dados.codigo_logzz;
+    if (loja.tipo === 'casapratica' && codigoEnviado &&
+        !(linha && (linha.codigo_produto || linha.codigo_logzz ||
+          (linha.dados && (linha.dados.codigo_produto ||
+            linha.dados.codigo_logzz)))))
+      saida.aviso_codigo = 'Produto salvo, mas o código do ' +
+        'produto não gravou: a origem casapratica01 ainda não tem ' +
+        'a coluna codigo_produto/codigo_logzz em produtos.';
+    return saida;
   }
   async function excluirPrincipal(env, nome, id, definitivo) {
     const loja = lojaDe(nome);
@@ -449,6 +578,7 @@ function criarGestaoOutrasLojas(deps) {
             tabelas: l.tabelas, principal: l.principal,
             rotulo_principal: l.rotuloPrincipal,
             categorias: l.categorias, pedidos: l.pedidos,
+            assuntos: l.assuntos || null,
             nota_categorias: l.notaCategorias || null,
             leitura_publica: Boolean(l.leituraPublica) })) });
       }
@@ -475,7 +605,7 @@ function criarGestaoOutrasLojas(deps) {
           tabelas: rows, total_tabelas: rows.length,
           total_registros: rows.reduce((s, r) => s + r.registros, 0),
           principal: loja.principal, categorias: loja.categorias,
-          pedidos: loja.pedidos,
+          pedidos: loja.pedidos, assuntos: loja.assuntos || null,
           nota_categorias: loja.notaCategorias || null,
           token_configurado: !!env[loja.secret] });
       }
@@ -589,5 +719,5 @@ function criarGestaoOutrasLojas(deps) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { criarGestaoOutrasLojas, LOJAS, limparSensivel,
     origemId, slug, SQL_ESPELHO, normalizarProdutoCasaPratica,
-    dadosParaOrigemCasaPratica };
+    dadosParaOrigemCasaPratica, limparRegistroCasaPratica };
 }

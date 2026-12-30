@@ -410,9 +410,33 @@ async function principal() {
   r = await chamar('POST',
     '/api/dinka02/gestao-outras/casapratica01/sincronizar', {});
   console.log('gestão Casa Prática sincronizar: HTTP ' + r.status +
-    ' ' + JSON.stringify(r.dados.contagens || r.dados.erro));
+    ' ' + JSON.stringify(r.dados.contagens || r.dados.erro) +
+    ' erros=' + JSON.stringify(r.dados.erros || {}));
   if (r.status !== 200 || !(r.dados.contagens.produtos >= 1))
     throw new Error('Gestão não leu produtos da Casa Prática');
+  // v1.7.0 absorção do Admin Casa Prática: as 4 tabelas da origem
+  // (casapratica01 0.7.0) sincronizam; falta nomeada reprova aqui
+  // (depois de registrar contagens/colunas de cada uma no log).
+  const contagensCasaAntes = Object.assign({}, r.dados.contagens);
+  for (const t of ['loja_config', 'margem_produtos',
+      'pedidos_casa']) {
+    const rt = await chamar('GET',
+      '/api/dinka02/gestao-outras/casapratica01/tabela/' + t);
+    const regs = rt.dados.registros || [];
+    // Só contagem e nomes de colunas no log (pedido tem dado
+    // pessoal; valor de configuração não é impresso).
+    console.log('tabela Casa Prática ' + t + ': HTTP ' + rt.status +
+      ' registros=' + regs.length + ' colunas=' +
+      JSON.stringify(regs.length ? Object.keys(regs[0]) : []));
+    if (rt.status !== 200)
+      throw new Error('Gestão não leu ' + t + ' da Casa Prática');
+  }
+  // Falta de tabela na origem não impede provar a escrita nas
+  // demais; fica registrada e reprova no fim da seção Casa.
+  const errosCasaSync = r.dados.erros || {};
+  if (Object.keys(errosCasaSync).length)
+    console.log('AVISO: sincronização Casa Prática parcial: ' +
+      JSON.stringify(errosCasaSync));
   r = await chamar('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/produtos');
   const produtosCasa = r.dados.registros || [];
@@ -421,7 +445,7 @@ async function principal() {
       (p.dados && p.dados.reserva_verificada ? ' (reserva)' : ''))
       .join(' | '));
   // Site no ar: Gestão lê a origem real (binding), não a reserva.
-  if (produtosCasa.length !== 2 ||
+  if (produtosCasa.length < 2 ||
       produtosCasa.some((p) => p.dados &&
         p.dados.reserva_verificada) ||
       !produtosCasa.some((p) => /Aspirador/.test(p.nome) &&
@@ -441,14 +465,31 @@ async function principal() {
       !metaCasa.token_configurado)
     throw new Error('binding API_CASAPRATICA01 ou secret ' +
       'CASAPRATICA_ADMIN_TOKEN ausente no Worker dinka02');
-  // Salvar na origem sem resíduo: cria inativo, edita, apaga e
-  // confere que sumiu da Gestão e da vitrine (2 produtos reais).
+  if (!metaCasa.assuntos ||
+      metaCasa.assuntos.map((a) => a.rotulo).join(',') !==
+        'Produtos,Configurações,Margem,Pedidos' ||
+      metaCasa.pedidos !== 'pedidos_casa')
+    throw new Error('assuntos Casa Prática ausentes na Gestão: ' +
+      JSON.stringify(metaCasa.assuntos));
+  console.log('assuntos Casa Prática: ' +
+    metaCasa.assuntos.map((a) => a.rotulo + '=' + a.tabela)
+      .join(' · ') + ' códigos=' +
+    produtosCasa.map((x) => x.nome + ':' +
+      (x.codigo_produto || '(sem código)')).join(' | '));
+  // Salvar na origem sem resíduo: cria produto inativo com código,
+  // edita, cria/apaga margem dele, regrava uma configuração com o
+  // MESMO valor (escrita provada, nada muda) e confere que sumiu
+  // da Gestão e da vitrine. Pedidos: só sincroniza/lê aqui (não
+  // inventa pedido falso na loja real; escrita coberta em teste).
   const slugTeste = 'teste-dinka02-' + Date.now();
+  const codigoTeste = 'teste-dinka02-' + Date.now();
   let idTesteCasa = null;
+  let idMargemTeste = null;
   try {
     r = await chamar('POST',
       '/api/dinka02/gestao-outras/casapratica01/produto',
       { dados: { nome: 'TESTE DINKA02 (apagar)', slug: slugTeste,
+          codigo_produto: codigoTeste,
           descricao: 'registro de teste da publicação',
           preco: 1, frete_gratis: true, pagamento: 'na entrega',
           checkout_url: 'https://casapratica01.linkportal' +
@@ -475,8 +516,72 @@ async function principal() {
     if (!r.dados.registro ||
         r.dados.registro.nome !== 'TESTE DINKA02 editado' ||
         Number(r.dados.registro.preco) !== 2)
-      throw new Error('edição na origem Casa Prática não persistiu');
+      throw new Error('edição na origem Casa Prática não ' +
+        'persistiu: ' + JSON.stringify(r.dados.registro &&
+          { nome: r.dados.registro.nome,
+            preco: r.dados.registro.preco }));
+    console.log('código do produto na origem: ' +
+      (r.dados.registro.codigo_produto === codigoTeste
+        ? 'persistiu (' + codigoTeste + ')'
+        : 'NÃO persistiu (origem sem coluna codigo_produto/' +
+          'codigo_logzz em produtos; tela mostra o aviso)'));
+    // Margem do produto de teste: cria, lê no espelho, apaga no
+    // finally (antes do produto, por eventual chave estrangeira).
+    r = await chamar('POST', '/api/dinka02/gestao-outras/' +
+      'casapratica01/registro/margem_produtos',
+      { acao: 'insert', dados: { slug: slugTeste,
+          produto: 'TESTE DINKA02', preco: 2, comissao: 0.02,
+          custo_fornecedor: 1, tipo_venda: 'afiliado',
+          observacao: 'teste publicação ' + codigoTeste } });
+    const margemCriada = Array.isArray(r.dados.resultado)
+      ? r.dados.resultado[0] : r.dados.resultado;
+    idMargemTeste = margemCriada && margemCriada.id;
+    console.log('criar margem teste Casa Prática: HTTP ' + r.status +
+      ' id=' + idMargemTeste);
+    if (r.status !== 200 || !idMargemTeste)
+      throw new Error('criar margem na origem falhou: ' +
+        JSON.stringify(r.dados));
+    r = await chamar('GET', '/api/dinka02/gestao-outras/' +
+      'casapratica01/tabela/margem_produtos?busca=' + slugTeste);
+    if (!(r.dados.registros || []).some((x) =>
+        String(x.id) === String(idMargemTeste)))
+      throw new Error('margem teste não apareceu no espelho');
+    // Configurações: regrava a primeira linha legível com o mesmo
+    // valor (update na origem sem mudar nada do Renato).
+    r = await chamar('GET', '/api/dinka02/gestao-outras/' +
+      'casapratica01/tabela/loja_config');
+    const cfgCasa = (r.dados.registros || [])
+      .find((x) => x.valor !== undefined || x.value !== undefined) ||
+      (r.dados.registros || [])[0];
+    if (cfgCasa) {
+      const dadosCfg = Object.assign({}, cfgCasa);
+      const identCfg = dadosCfg.id != null
+        ? { id: dadosCfg.id }
+        : dadosCfg.chave ? { chave: dadosCfg.chave }
+        : { key: dadosCfg.key };
+      delete dadosCfg.id; delete dadosCfg.criado_em;
+      delete dadosCfg.atualizado_em; delete dadosCfg.created_at;
+      delete dadosCfg.updated_at; delete dadosCfg.valor_oculto;
+      r = await chamar('POST', '/api/dinka02/gestao-outras/' +
+        'casapratica01/registro/loja_config',
+        { acao: 'update', dados: dadosCfg, match: identCfg });
+      console.log('regravar configuração Casa Prática (mesmo ' +
+        'valor): HTTP ' + r.status);
+      if (r.status !== 200)
+        throw new Error('escrever loja_config na origem falhou: ' +
+          JSON.stringify(r.dados));
+    } else {
+      console.log('loja_config vazia na origem: escrita de ' +
+        'configuração coberta em teste, sem inventar linha');
+    }
   } finally {
+    if (idMargemTeste) {
+      const delM = await chamar('POST', '/api/dinka02/gestao-' +
+        'outras/casapratica01/registro/margem_produtos',
+        { acao: 'delete', match: { id: idMargemTeste } });
+      console.log('apagar margem teste Casa Prática: HTTP ' +
+        delM.status);
+    }
     if (idTesteCasa) {
       const del = await chamar('DELETE', '/api/dinka02/gestao-outras/' +
         'casapratica01/produto/' + idTesteCasa);
@@ -486,14 +591,24 @@ async function principal() {
   }
   r = await chamar('POST',
     '/api/dinka02/gestao-outras/casapratica01/sincronizar', {});
+  const contagensCasaDepois = r.dados.contagens || {};
   r = await chamar('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/produtos');
   const casaDepois = r.dados.registros || [];
   console.log('Casa Prática depois do teste: ' + casaDepois.length +
-    ' produtos (' + casaDepois.map((p) => p.nome).join(' | ') + ')');
-  if (casaDepois.length !== 2 ||
-      casaDepois.some((p) => /TESTE DINKA02/.test(p.nome)))
-    throw new Error('resíduo do teste na Casa Prática');
+    ' produtos (' + casaDepois.map((p) => p.nome).join(' | ') +
+    ') contagens=' + JSON.stringify(contagensCasaDepois));
+  if (casaDepois.length !== produtosCasa.length ||
+      casaDepois.some((p) => /TESTE DINKA02/.test(p.nome)) ||
+      contagensCasaDepois.margem_produtos !==
+        contagensCasaAntes.margem_produtos ||
+      contagensCasaDepois.loja_config !==
+        contagensCasaAntes.loja_config ||
+      contagensCasaDepois.pedidos_casa !==
+        contagensCasaAntes.pedidos_casa)
+    throw new Error('resíduo do teste na Casa Prática: antes=' +
+      JSON.stringify(contagensCasaAntes) + ' depois=' +
+      JSON.stringify(contagensCasaDepois));
   // Catálogo unificado também lê o site real (reserva sai).
   r = await chamar('POST', '/api/dinka02/sincronizar', {});
   const fonteCasa = r.dados.fontes && r.dados.fontes.casapratica01;
@@ -508,11 +623,14 @@ async function principal() {
     casaCatalogo.map((x) => x.nome + '=R$' + x.preco +
       (x.dados && x.dados.reserva_verificada ? ' (reserva)' : ''))
       .join(' | '));
-  if (!fonteCasa || fonteCasa.produtos !== 2 ||
-      casaCatalogo.length !== 2 ||
+  if (!fonteCasa || fonteCasa.produtos !== produtosCasa.length ||
+      casaCatalogo.length !== produtosCasa.length ||
       casaCatalogo.some((x) => x.dados &&
         x.dados.reserva_verificada))
     throw new Error('catálogo unificado Casa Prática não é o real');
+  if (Object.keys(errosCasaSync).length)
+    throw new Error('tabela(s) da Casa Prática não sincronizaram ' +
+      '(origem casapratica01): ' + JSON.stringify(errosCasaSync));
   r = await chamar('GET', '/api/contencao');
   const canalSiteCasa = (r.dados.canais || []).find((c) =>
     c.tipo === 'site' &&

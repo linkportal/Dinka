@@ -223,11 +223,22 @@ const sinc = require('../api/sincronizar.cjs');
   d = await r.json();
   const metaCasa = d.lojas.find((l) => l.loja === 'casapratica01');
   assert(metaCasa && metaCasa.leitura_publica);
+  // v1.7.0: absorção do Admin Casa Prática — 4 tabelas/assuntos.
+  assert.deepStrictEqual(metaCasa.tabelas,
+    ['produtos', 'loja_config', 'margem_produtos', 'pedidos_casa']);
+  assert.strictEqual(metaCasa.pedidos, 'pedidos_casa');
+  assert.deepStrictEqual(metaCasa.assuntos.map((a) => a.rotulo),
+    ['Produtos', 'Configurações', 'Margem', 'Pedidos']);
   r = await gestao.tratar(req('POST',
     '/api/dinka02/gestao-outras/casapratica01/sincronizar'), envGestao);
   assert.strictEqual(r.status, 200);
   d = await r.json();
   assert.strictEqual(d.contagens.produtos, 2);
+  // Tabelas novas ainda fora do ar neste teste: falta nomeada em
+  // erros, sem travar a sincronização dos produtos.
+  assert.strictEqual(d.ok, false);
+  assert(d.erros.loja_config && d.erros.margem_produtos &&
+    d.erros.pedidos_casa);
   r = await gestao.tratar(req('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/produtos'),
     envGestao);
@@ -266,7 +277,8 @@ const sinc = require('../api/sincronizar.cjs');
     dados: { reserva_verificada: true } }),
     { slug: 'novo-produto', nome: 'Novo Produto', preco: 10,
       frete_gratis: true, pagamento: 'na entrega',
-      checkout_url: 'https://x/pay', ativo: false });
+      checkout_url: 'https://x/pay', ativo: false,
+      categoria: 'casa', comissao: 1 });
   const doSiteReal = catalogo.mapearProdutoCasaPratica({ id: 2,
     slug: 'progressiva-vegetal-creme', nome: 'Progressiva Vegetal Creme',
     preco: '150.00', frete_gratis: true, pagamento: 'na entrega',

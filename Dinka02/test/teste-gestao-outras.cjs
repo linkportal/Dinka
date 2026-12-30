@@ -1,5 +1,6 @@
 'use strict';
-// Gestão das outras lojas (Kaiross01/Logzz02/InvistaTop01): origens
+// Gestão das outras lojas (Kaiross01/Logzz02/Casa Prática/
+// InvistaTop01): origens
 // falsas em memória imitando a API genérica (kaiross/logzz) e as
 // rotas de negócio do InvistaTop01; espelho em SQL falso.
 // Nenhuma chamada real, nenhum token de verdade.
@@ -79,6 +80,8 @@ function origemGenerica(tabelas, tokenEsperado) {
       return resp(200, id
         ? linhas.filter((l) => String(l.id) === id) : linhas);
     }
+    const casaMatch = (l, match) => Object.entries(match || {})
+      .every(([k, v]) => String(l[k]) === String(v));
     const corpo = JSON.parse(init.body);
     if (corpo.acao === 'insert') {
       const linha = Object.assign({ id: 'novo-' + (linhas.length + 1) },
@@ -86,14 +89,12 @@ function origemGenerica(tabelas, tokenEsperado) {
       linhas.push(linha); return resp(200, [linha]);
     }
     if (corpo.acao === 'update') {
-      const linha = linhas.find((l) =>
-        String(l.id) === String(corpo.match.id));
+      const linha = linhas.find((l) => casaMatch(l, corpo.match));
       if (linha) Object.assign(linha, corpo.dados);
       return resp(200, linha ? [linha] : []);
     }
     if (corpo.acao === 'delete') {
-      const i = linhas.findIndex((l) =>
-        String(l.id) === String(corpo.match.id));
+      const i = linhas.findIndex((l) => casaMatch(l, corpo.match));
       if (i >= 0) linhas.splice(i, 1);
       return resp(200, []);
     }
@@ -161,12 +162,29 @@ const invistaFetch = async (url, init) => {
   return resp(404, { erro: 'rota?' });
 };
 
+const casaTabelas = {
+  produtos: [{ id: 1, slug: 'aspirador', nome: 'Aspirador',
+    descricao: 'd', preco: '139.99', frete_gratis: true,
+    pagamento: 'na entrega', checkout_url: 'https://x/pay',
+    codigo_produto: 'hash-aspirador', ativo: true, ordem: 1 }],
+  loja_config: [{ chave: 'nome_loja', valor: 'Casa Prática' },
+    { chave: 'api_token', valor: 'nao-pode-vazar' }],
+  margem_produtos: [{ id: 1, produto_slug: 'aspirador',
+    codigo_produto: 'hash-aspirador', comissao_percentual: 40,
+    comissao_valor: 56 }],
+  pedidos_casa: [{ id: 7, produto_nome: 'Aspirador',
+    cliente_nome: 'Cliente Teste', valor: 139.99,
+    estado: 'novo' }],
+};
+const casa = origemGenerica(casaTabelas, 'tok-casa');
 const kaiross = origemGenerica(kairossTabelas, 'tok-kaiross');
 const logzz = origemGenerica(logzzTabelas, 'tok-logzz');
 const env = { ADMIN_TOKEN: 'adm',
   KAIROSS_ADMIN_TOKEN: 'tok-kaiross', LOGZZ_ADMIN_TOKEN: 'tok-logzz',
   INVISTATOP_ADMIN_TOKEN: 'tok-invista',
+  CASAPRATICA_ADMIN_TOKEN: 'tok-casa',
   API_KAIROSS01: kaiross, API_LOGZZ02: logzz,
+  API_CASAPRATICA01: casa,
   API_INVISTATOP01: { fetch: invistaFetch } };
 const api = criarGestaoOutrasLojas({ sql: sqlFalso });
 const req = (metodo, caminho, corpo, token) => new Request(
@@ -181,11 +199,14 @@ const req = (metodo, caminho, corpo, token) => new Request(
 
   r = await api.tratar(req('GET', '/api/dinka02/gestao-outras/lojas'), env);
   const lojas = (await r.json()).lojas;
-  ok('lojas lista 4 (Casa Prática leitura pública sem token)',
+  const metaCasa = lojas.find((l) => l.loja === 'casapratica01');
+  ok('lojas lista 4 (Casa Prática leitura pública + assuntos)',
     lojas.length === 4 &&
-    lojas.filter((l) => l.loja !== 'casapratica01')
-      .every((l) => l.token_configurado) &&
-    lojas.find((l) => l.loja === 'casapratica01').leitura_publica &&
+    lojas.every((l) => l.token_configurado) &&
+    metaCasa.leitura_publica &&
+    metaCasa.pedidos === 'pedidos_casa' &&
+    metaCasa.assuntos.map((a) => a.tabela).join(',') ===
+      'produtos,loja_config,margem_produtos,pedidos_casa' &&
     !JSON.stringify(lojas).includes('tok-'));
 
   // Kaiross: sincronizar + produto/categoria/pedido CRUD na origem.
@@ -266,6 +287,75 @@ const req = (metodo, caminho, corpo, token) => new Request(
     { acao: 'update', dados: { status: 'approved' },
       match: { id: 'w1' } }), env);
   ok('invista aprovar saque na origem', r.status === 200);
+
+  // Casa Prática v1.7.0: absorção do Admin — sincroniza as 4
+  // tabelas, código/margem visíveis, escrita na origem em cada
+  // assunto (config por chave, margem, pedido) sem vazar segredo.
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/sincronizar', {}), env);
+  d = await r.json();
+  ok('casa sincronizar produtos/config/margem/pedidos',
+    r.status === 200 && d.ok && d.contagens.produtos === 1 &&
+    d.contagens.loja_config === 2 &&
+    d.contagens.margem_produtos === 1 &&
+    d.contagens.pedidos_casa === 1);
+  r = await api.tratar(req('GET',
+    '/api/dinka02/gestao-outras/casapratica01/tabela/produtos'), env);
+  d = await r.json();
+  ok('casa produto com código visível no espelho',
+    d.registros[0].codigo_produto === 'hash-aspirador' &&
+    d.registros[0].preco === 139.99);
+  r = await api.tratar(req('GET',
+    '/api/dinka02/gestao-outras/casapratica01/tabela/loja_config'),
+    env);
+  d = await r.json();
+  ok('casa loja_config sem valor de chave sensível no espelho',
+    !JSON.stringify(d).includes('nao-pode-vazar') &&
+    d.registros.some((x) => x.chave === 'nome_loja' &&
+      x.valor === 'Casa Prática'));
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/produto',
+    { id: 1, dados: { nome: 'Aspirador', slug: 'aspirador',
+        preco: 139.99, codigo_produto: 'hash-novo',
+        checkout_url: 'https://x/pay', ativo: true } }), env);
+  ok('casa salvar código do produto na origem', r.status === 200 &&
+    casaTabelas.produtos[0].codigo_produto === 'hash-novo');
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/registro/loja_config',
+    { acao: 'update', dados: { valor: 'Casa Prática Utilidades' },
+      match: { chave: 'nome_loja' } }), env);
+  ok('casa configurações escrevem na origem (match por chave)',
+    r.status === 200 &&
+    casaTabelas.loja_config[0].valor ===
+      'Casa Prática Utilidades');
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/registro/' +
+    'margem_produtos',
+    { acao: 'insert', dados: { produto_slug: 'progressiva',
+        codigo_produto: 'hash-prog', comissao_percentual: 45,
+        comissao_valor: 67.5 } }), env);
+  d = await r.json();
+  const idMargem = Array.isArray(d.resultado)
+    ? d.resultado[0].id : d.resultado.id;
+  ok('casa margem nova escreve na origem', r.status === 200 &&
+    casaTabelas.margem_produtos.length === 2);
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/registro/' +
+    'margem_produtos',
+    { acao: 'delete', match: { id: idMargem } }), env);
+  ok('casa margem excluir na origem sem resíduo',
+    r.status === 200 && casaTabelas.margem_produtos.length === 1);
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/registro/pedidos_casa',
+    { acao: 'update', dados: { estado: 'confirmado' },
+      match: { id: 7 } }), env);
+  ok('casa pedido escreve na origem', r.status === 200 &&
+    casaTabelas.pedidos_casa[0].estado === 'confirmado');
+  r = await api.tratar(req('POST',
+    '/api/dinka02/gestao-outras/casapratica01/registro/configurar',
+    { acao: 'insert', dados: {} }), env);
+  ok('casa configurar (chaves A-F) fora da gestão (404)',
+    r.status === 404);
 
   // Resumo/tabela do espelho e falta de secret.
   r = await api.tratar(req('GET',
