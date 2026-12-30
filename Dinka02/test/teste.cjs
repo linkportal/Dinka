@@ -87,7 +87,7 @@ function ok(nome, fn) {
   await ok('página tem todas as telas e a trava visível', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     for (const trecho of ['Dashboard','Lojas','Marketplaces','Produtos','CRM','ERP',
-      'Orquestrador de Publicações','Canais e Contenção','Admin Configurações',
+      'Orquestrador de Publicações','Canais','Contenção','Admin Configurações',
       'Casa Prática','Sem aprovação, nada sai','Onde pegar'])
       assert(html.includes(trecho), 'faltou: ' + trecho);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);

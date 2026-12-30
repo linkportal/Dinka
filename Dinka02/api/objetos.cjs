@@ -12,7 +12,7 @@ const objetos = {
   Lojas: {
     listar: {
       publico: true,
-      descricao: 'Lojas do orquestrador (Motos03, Kaiross01, Logzz02, InvistaTop01)',
+      descricao: 'Lojas do orquestrador: inventário das 13 (7 departamentos Motos03, 4 Wix, Kaiross01, Casa Prática) + sistemas relacionados (Motos03, Logzz02, InvistaTop01)',
       executar: async ({ sql, args }) => sql(
         'select * from lojas order by id limit $1',
         [Math.min(Math.max(Number(args.limite) || 100, 1), 1000)]),
@@ -62,7 +62,10 @@ const objetos = {
       descricao: 'Contagens do Dashboard: lojas, canais, produtos, publicações, CRM/ERP (só Admin; mesmo cálculo de /api/resumo)',
       executar: async ({ sql }) => (await sql(`
           select
-            (select count(*) from lojas) as lojas,
+            (select case when count(*) filter
+               (where dados ? 'inventario13') > 0
+               then count(*) filter (where dados ? 'inventario13')
+               else count(*) end from lojas) as lojas,
             (select count(*) from canais) as canais,
             (select count(*) from canais where estado = 'vinculado') as canais_vinculados,
             (select count(*) from produtos where ativo) as produtos_ativos,

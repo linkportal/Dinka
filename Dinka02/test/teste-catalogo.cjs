@@ -66,7 +66,8 @@ function sqlMock(chamadas) {
     chamadas.push({ texto, params });
     if (texto.includes('from lojas')) {
       return [{ id: 1, nome: 'Motos03' }, { id: 2, nome: 'Kaiross01' },
-        { id: 3, nome: 'Logzz02' }, { id: 4, nome: 'InvistaTop01' }];
+        { id: 3, nome: 'Logzz02' }, { id: 4, nome: 'InvistaTop01' },
+        { id: 5, nome: 'Casa Prática' }];
     }
     return [];
   };
@@ -79,7 +80,7 @@ const ROTAS_OK = {
 };
 
 (async () => {
-  await ok('FONTES: URLs reais das 4 lojas, Logzz sem catálogo público', () => {
+  await ok('FONTES: URLs reais das lojas, Logzz sem catálogo público, Casa Prática com reserva verificada', () => {
     assert.strictEqual(cat.FONTES.motos03.produtosUrl,
       'https://motos03.linkportal.workers.dev/api/dados/product_items');
     assert.strictEqual(cat.FONTES.kaiross01.produtosUrl,
@@ -94,6 +95,10 @@ const ROTAS_OK = {
     assert.strictEqual(cat.FONTES.motos03.binding, 'API_MOTOS03');
     assert.strictEqual(cat.FONTES.kaiross01.binding, 'API_KAIROSS01');
     assert.strictEqual(cat.FONTES.invistatop01.binding, 'API_INVISTATOP01');
+    assert.strictEqual(cat.FONTES.casapratica01.base,
+      'https://casapratica01.linkportal.workers.dev');
+    assert.strictEqual(cat.FONTES.casapratica01.binding,
+      'API_CASAPRATICA01');
   });
 
   await ok('SQL_CATEGORIAS: tabela nova com unique fonte+origem_id', () => {
@@ -167,18 +172,22 @@ const ROTAS_OK = {
     assert.strictEqual(r.fontes.logzz.produtos, 4);
     assert.strictEqual(r.fontes.logzz.categorias, 4); // casa, beleza, saúde, moda
     assert.strictEqual(r.fontes.invistatop01.produtos, 1);
-    assert.strictEqual(r.totais.produtos, 10);
-    assert.strictEqual(r.totais.categorias, 10);
+    // Casa Prática: site sem catálogo no mock -> reserva verificada
+    // (Aspirador + Progressiva), categorias casa/beleza.
+    assert.strictEqual(r.fontes.casapratica01.produtos, 2);
+    assert.strictEqual(r.fontes.casapratica01.categorias, 2);
+    assert.strictEqual(r.totais.produtos, 12);
+    assert.strictEqual(r.totais.categorias, 12);
     // DDL + upserts EM LOTE com on conflict (rodar de novo não
     // duplica; lote evita o limite de subrequests do Worker).
     assert(chamadasSql[0].texto.includes('create table if not exists categorias'));
     const ups = chamadasSql.filter((c) => c.texto.includes('insert into'));
-    assert.strictEqual(ups.length, 8); // 4 fontes x categorias/produtos
+    assert.strictEqual(ups.length, 10); // 5 fontes x categorias/produtos
     assert(ups.every((c) => c.texto.includes('on conflict (fonte, origem_id)')));
     assert(ups.every((c) => c.texto.includes('jsonb_to_recordset')));
     const linhasLote = ups.reduce(
       (s, c) => s + JSON.parse(c.params[0]).length, 0);
-    assert.strictEqual(linhasLote, 20);
+    assert.strictEqual(linhasLote, 24);
     // loja_id resolvido pelo nome da loja.
     const prodMotos = ups.find((c) => c.texto.includes('insert into produtos') &&
       JSON.parse(c.params[0])[0].fonte === 'motos03');

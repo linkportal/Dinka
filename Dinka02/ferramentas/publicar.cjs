@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Publica o Worker "dinka02" (site+API, sem "-api") preservando os
-// bindings API_MOTOS03/API_KAIROSS01/API_LOGZZ02/API_INVISTATOP01 (fetch entre
+// bindings API_MOTOS03/API_KAIROSS01/API_LOGZZ02/API_INVISTATOP01 e
+// API_CASAPRATICA01 quando o Worker casapratica01 já existir na
+// conta (fetch entre
 // workers.dev da mesma conta dá 404) e os secrets A/B lidos por dentro da
 // Configurar do projeto Neon dinka02. Nenhum valor é impresso.
 // Uso: node ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs
@@ -91,6 +93,9 @@ const OUTRAS_LOJAS = [
   { secret: 'KAIROSS_ADMIN_TOKEN', neonProjeto: 'kaiross', neonBanco: 'kaiross' },
   { secret: 'LOGZZ_ADMIN_TOKEN', neonProjeto: 'Logzz', neonBanco: 'neondb' },
   { secret: 'INVISTATOP_ADMIN_TOKEN', neonProjeto: 'invista-top', neonBanco: 'neondb' },
+  // Casa Prática: só grava se o projeto Neon casapratica01 já
+  // existir com configurar; sem ele, leitura pública/reserva vale.
+  { secret: 'CASAPRATICA_ADMIN_TOKEN', neonProjeto: 'casapratica01', neonBanco: 'neondb' },
 ];
 async function tokenOutraLoja(loja) {
   try {
@@ -137,14 +142,37 @@ async function principal() {
   const token = cfg.CLOUDFLARE_API_TOKEN;
   const codigo = fs.readFileSync(path.join(RAIZ, 'worker.js'), 'utf8');
 
+  // Binding da Casa Prática só entra se o Worker casapratica01 já
+  // existir na conta (binding p/ serviço inexistente derruba a
+  // publicação); republicar depois que ele existir liga a leitura
+  // interna do site. Sem binding, a leitura usa o endereço público
+  // e a reserva verificada.
+  const bindings = [
+    { type: 'service', name: 'API_MOTOS03', service: 'motos03' },
+    { type: 'service', name: 'API_KAIROSS01', service: 'kaiross01' },
+    { type: 'service', name: 'API_LOGZZ02', service: 'logzz02' },
+    { type: 'service', name: 'API_INVISTATOP01', service: 'invistatop01' }];
+  try {
+    const scripts = (await cf(conta, token, 'GET', '/workers/scripts'))
+      .result || [];
+    if (scripts.some((s) => s.id === 'casapratica01')) {
+      bindings.push({ type: 'service', name: 'API_CASAPRATICA01',
+        service: 'casapratica01' });
+      console.log('binding API_CASAPRATICA01 incluído ' +
+        '(Worker casapratica01 existe na conta)');
+    } else {
+      console.log('AVISO: Worker casapratica01 ainda não existe na ' +
+        'conta; binding API_CASAPRATICA01 fora desta publicação ' +
+        '(leitura da Casa Prática pela reserva verificada)');
+    }
+  } catch (e) {
+    console.log('AVISO: não consegui listar Workers p/ o binding ' +
+      'da Casa Prática (' + e.message + '); publicando sem ele');
+  }
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify({
     main_module: 'worker.js', compatibility_date: '2025-01-01',
-    bindings: [
-      { type: 'service', name: 'API_MOTOS03', service: 'motos03' },
-      { type: 'service', name: 'API_KAIROSS01', service: 'kaiross01' },
-      { type: 'service', name: 'API_LOGZZ02', service: 'logzz02' },
-      { type: 'service', name: 'API_INVISTATOP01', service: 'invistatop01' }],
+    bindings,
     keep_bindings: ['secret_text', 'service'] })],
     { type: 'application/json' }));
   form.append('worker.js', new Blob([codigo],
@@ -357,6 +385,63 @@ async function principal() {
     (r.dados.lojas || []).map((l) => l.loja +
       ':binding=' + l.binding_presente +
       '/token=' + l.token_configurado).join(' '));
+  // v1.6.0: inventário das 13 lojas (idempotente) + Casa Prática
+  // controlada com site casapratica01 nos Canais/Contenção.
+  r = await chamar('POST', '/api/dinka02/inventario-lojas/registrar', {});
+  console.log('inventário 13 lojas ao vivo: HTTP ' + r.status +
+    ' total=' + r.dados.total_inventario +
+    ' site_casa=' + JSON.stringify(r.dados.site_casa_pratica) +
+    ' facebook=' + JSON.stringify(r.dados.facebook_casa_pratica));
+  if (r.status !== 200 || r.dados.total_inventario !== 13 ||
+      !r.dados.site_casa_pratica ||
+      r.dados.site_casa_pratica.url !==
+        'https://casapratica01.linkportal.workers.dev/')
+    throw new Error('inventário das 13 lojas não registrou');
+  r = await chamar('GET', '/api/dinka02/inventario-lojas');
+  console.log('inventário grupos: ' +
+    Object.entries(r.dados.grupos || {}).map(([g, ls]) =>
+      g + '=' + ls.length).join(' ') +
+    ' relacionados=' + (r.dados.relacionados || [])
+      .map((l) => l.nome).join(','));
+  if (r.dados.total !== 13 || !r.dados.grupos ||
+      (r.dados.grupos.Motos03 || []).length !== 7 ||
+      (r.dados.grupos.Wix || []).length !== 4)
+    throw new Error('inventário agrupado incompleto');
+  r = await chamar('POST',
+    '/api/dinka02/gestao-outras/casapratica01/sincronizar', {});
+  console.log('gestão Casa Prática sincronizar: HTTP ' + r.status +
+    ' ' + JSON.stringify(r.dados.contagens || r.dados.erro));
+  if (r.status !== 200 || !(r.dados.contagens.produtos >= 1))
+    throw new Error('Gestão não leu produtos da Casa Prática');
+  r = await chamar('GET',
+    '/api/dinka02/gestao-outras/casapratica01/tabela/produtos');
+  console.log('produtos Casa Prática na Gestão: ' +
+    (r.dados.registros || []).map((p) => p.nome + '=R$' + p.preco +
+      (p.dados && p.dados.reserva_verificada ? ' (reserva)' : ''))
+      .join(' | '));
+  r = await chamar('GET', '/api/contencao');
+  const canalSiteCasa = (r.dados.canais || []).find((c) =>
+    c.tipo === 'site' &&
+    String(c.nome).toLowerCase().startsWith('casa prática'));
+  const canalFbCasa = (r.dados.canais || []).find((c) =>
+    c.tipo === 'facebook' &&
+    String(c.nome).toLowerCase().startsWith('casa prática'));
+  console.log('contenção site Casa Prática: ' +
+    JSON.stringify(canalSiteCasa && { nome: canalSiteCasa.nome,
+      url: canalSiteCasa.url, estado: canalSiteCasa.estado,
+      loja_id: canalSiteCasa.loja_id }) +
+    ' facebook_estado=' + (canalFbCasa && canalFbCasa.estado));
+  if (!canalSiteCasa ||
+      canalSiteCasa.url !==
+        'https://casapratica01.linkportal.workers.dev/')
+    throw new Error('canal do site da Casa Prática sem o link novo');
+  console.log('página contém inventário v1.6.0: ' +
+    ['inventário das 13', 'Casa Prática — Site',
+     'casapratica01.linkportal.workers.dev',
+     'Registrar/atualizar o inventário']
+      .map((x) => x + '=' + pagina.includes(x)).join(' · '));
+  if (!pagina.includes('inventário das 13'))
+    throw new Error('página sem inventário das 13 lojas');
   // v1.2.0 uso diário: dashboard de indicadores e produtos com
   // busca/filtro/alertas (só leitura na verificação; massa/duplicar/
   // importar não rodam aqui para não deixar lixo no catálogo).
@@ -387,6 +472,48 @@ async function principal() {
     ['Atalhos rápidos', 'Edição em massa', 'Exportar CSV (filtrados)',
      'Estoque em alerta', 'gl-massa-aplicar', 'glo-massa-aplicar']
       .map((x) => x + '=' + pagina.includes(x)).join(' · '));
+  // v1.4.0: menus (submenu por assunto + Meus atalhos no topo),
+  // resumo honesto de credenciais e contadores da fila de anúncios.
+  // Só leitura, exceto regravar os atalhos com a MESMA lista lida
+  // (ida e volta sem mudar nada do Renato).
+  r = await chamar('GET', '/api/dinka02/marketplaces/estado');
+  console.log('credenciais resumo ao vivo: HTTP ' + r.status + ' ' +
+    (r.dados.resumo && r.dados.resumo.texto) + ' proximo=' +
+    (r.dados.resumo && r.dados.resumo.proximo_passo &&
+      r.dados.resumo.proximo_passo.texto));
+  if (r.status !== 200 || !r.dados.resumo ||
+      typeof r.dados.resumo.conectados !== 'number')
+    throw new Error('marketplaces/estado sem resumo v1.4.0');
+  r = await chamar('GET', '/api/dinka02/anuncios');
+  console.log('anúncios fila ao vivo: HTTP ' + r.status +
+    ' total=' + (r.dados.resumo && r.dados.resumo.total) +
+    ' aguardando=' + (r.dados.resumo &&
+      r.dados.resumo.aguardando_aprovacao) +
+    ' prontos_sem_credencial=' + (r.dados.resumo &&
+      r.dados.resumo.prontos_sem_credencial) +
+    ' canais=' + (r.dados.canais || []).map((c) =>
+      c.canal + ':' + c.estado_real).join(' '));
+  if (r.status !== 200 || !r.dados.resumo ||
+      r.dados.resumo.com_erro_validacao === undefined)
+    throw new Error('anúncios sem contadores v1.4.0');
+  r = await chamar('GET', '/api/dinka02/atalhos');
+  const atalhosAntes = r.dados.atalhos || [];
+  const telasAtalhos = r.dados.telas || [];
+  r = await chamar('PUT', '/api/dinka02/atalhos',
+    { atalhos: atalhosAntes });
+  console.log('atalhos ao vivo: telas=' + telasAtalhos.length +
+    ' atuais=' + JSON.stringify(atalhosAntes) +
+    ' regravar mesma lista HTTP ' + r.status);
+  if (telasAtalhos.length !== 31 || r.status !== 200)
+    throw new Error('atalhos v1.5.0 não aceitam todas as telas');
+  console.log('página contém menus v1.4.0: ' +
+    ['Meus atalhos', 'Lojas e Marketplaces',
+     'Publicações e Atendimento', 'menu-busca', 'atalhos-topo',
+     'Próximo passo', 'Conferir a fila inteira']
+      .map((x) => x + '=' + pagina.includes(x)).join(' · '));
+  if (!pagina.includes('Meus atalhos') ||
+      !pagina.includes('MENU_GRUPOS'))
+    throw new Error('página sem menus v1.4.0');
   const semToken = await fetch(url + '/api/dinka02/financeiro');
   console.log('financeiro sem token (esperado 401): HTTP ' + semToken.status);
 

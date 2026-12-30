@@ -549,10 +549,23 @@ function criarAnunciosMarketplace(deps) {
     const produtos = await sql(env,
       `select id, nome, categoria, preco, fonte, origem_id, ativo, dados
          from produtos where ativo order by nome limit 500`, []);
-    const resumo = { total: anuncios.length, por_estado: {}, por_canal: {} };
+    const resumo = { total: anuncios.length, por_estado: {}, por_canal: {},
+      aguardando_aprovacao: 0, prontos_sem_credencial: 0,
+      aprovados: 0, enviados: 0, com_erro_validacao: 0,
+      rascunhos_validos: 0 };
     for (const a of anuncios) {
       resumo.por_estado[a.estado] = (resumo.por_estado[a.estado] || 0) + 1;
       resumo.por_canal[a.canal] = (resumo.por_canal[a.canal] || 0) + 1;
+      if (a.estado === 'aguardando_aprovacao')
+        resumo.aguardando_aprovacao++;
+      if (a.estado === 'pronto_sem_credencial')
+        resumo.prontos_sem_credencial++;
+      if (a.estado === 'aprovado') resumo.aprovados++;
+      if (a.estado === 'enviado') resumo.enviados++;
+      const valido = a.validacao && a.validacao.ok;
+      if (!valido && a.estado !== 'enviado')
+        resumo.com_erro_validacao++;
+      if (a.estado === 'rascunho' && valido) resumo.rascunhos_validos++;
     }
     return {
       ok: true,
@@ -909,6 +922,85 @@ function criarAnunciosMarketplace(deps) {
         (urlExterna ? ': ' + urlExterna : '') + '.' } };
   }
 
+  // Conferir a fila inteira de uma vez (1.4.0): revalida cada anúncio
+  // não enviado contra o catálogo atual. Aprovação de quem passou a
+  // falhar é invalidada (volta para a fila) — mesma regra do
+  // revalidar individual. Nada é enviado ao canal aqui.
+  async function revalidarTodos(env) {
+    const rows = await sql(env,
+      `select * from anuncios_marketplace where estado <> 'enviado'
+        order by id limit 500`, []);
+    let validos = 0, invalidos = 0, aprovacoesInvalidadas = 0;
+    const problemas = [];
+    for (const linha of rows) {
+      const anuncio = normalizarLinha(linha);
+      const produto = await buscarProduto(env, anuncio.produto_id);
+      anuncio.validacao = validarAnuncio(anuncio, produto);
+      if (anuncio.validacao.ok) validos++;
+      else {
+        invalidos++;
+        problemas.push({ id: anuncio.id, canal: anuncio.canal,
+          titulo: anuncio.titulo,
+          erros: anuncio.validacao.erros.map((e) => e.mensagem) });
+        if (['aprovado', 'pronto_sem_credencial']
+            .includes(anuncio.estado)) {
+          anuncio.estado = 'aguardando_aprovacao';
+          anuncio.aprovado_em = null;
+          anuncio.aprovado_por = '';
+          aprovacoesInvalidadas++;
+        }
+      }
+      await gravar(env, anuncio);
+    }
+    await auditar(env, 'anuncio.revalidar_todos',
+      rows.length + ' conferidos, ' + invalidos + ' com problema');
+    return { ok: true, conferidos: rows.length, validos, invalidos,
+      aprovacoes_invalidadas: aprovacoesInvalidadas, problemas,
+      mensagem: rows.length + ' anúncio(s) conferidos contra o ' +
+        'catálogo atual: ' + validos + ' válido(s), ' + invalidos +
+        ' com problema' +
+        (aprovacoesInvalidadas
+          ? '; ' + aprovacoesInvalidadas + ' aprovação(ões) invalidada(s) ' +
+            'voltaram para a fila' : '') +
+        '. Nada foi enviado ao canal.' };
+  }
+
+  // Mandar para aprovação todos os rascunhos válidos de uma vez.
+  // Isto NÃO aprova nem envia: só coloca na fila para o Renato
+  // aprovar um a um (trava de aprovação intacta). Rascunho inválido
+  // fica onde está, com o motivo nomeado.
+  async function enviarAprovacaoTodos(env) {
+    const rows = await sql(env,
+      `select * from anuncios_marketplace where estado = 'rascunho'
+        order by id limit 500`, []);
+    let enviados = 0;
+    const barrados = [];
+    for (const linha of rows) {
+      const anuncio = normalizarLinha(linha);
+      const produto = await buscarProduto(env, anuncio.produto_id);
+      anuncio.validacao = validarAnuncio(anuncio, produto);
+      if (!anuncio.validacao.ok) {
+        barrados.push({ id: anuncio.id, canal: anuncio.canal,
+          titulo: anuncio.titulo,
+          erros: anuncio.validacao.erros.map((e) => e.mensagem) });
+        await gravar(env, anuncio);
+        continue;
+      }
+      anuncio.estado = 'aguardando_aprovacao';
+      await gravar(env, anuncio);
+      enviados++;
+    }
+    await auditar(env, 'anuncio.enviar_aprovacao_todos',
+      enviados + ' para a fila, ' + barrados.length + ' barrados');
+    return { ok: true, enviados_para_aprovacao: enviados, barrados,
+      mensagem: enviados + ' rascunho(s) válido(s) foram para a fila ' +
+        'aguardando sua aprovação' +
+        (barrados.length
+          ? '; ' + barrados.length + ' barrado(s) pela validação ' +
+            '(veja o motivo na fila)' : '') +
+        '. Nada foi aprovado nem enviado ao canal.' };
+  }
+
   async function excluir(env, id) {
     const { anuncio } = await comAnuncioEProduto(env, id);
     if (anuncio.estado === 'enviado') throw erro(409,
@@ -939,6 +1031,12 @@ function criarAnunciosMarketplace(deps) {
       if (caminho === '/api/dinka02/anuncios/preparar' &&
           req.method === 'POST')
         return json(201, await preparar(env, corpo));
+      if (caminho === '/api/dinka02/anuncios/revalidar-todos' &&
+          req.method === 'POST')
+        return json(200, await revalidarTodos(env));
+      if (caminho === '/api/dinka02/anuncios/enviar-aprovacao-todos' &&
+          req.method === 'POST')
+        return json(200, await enviarAprovacaoTodos(env));
       const m = caminho.match(
         /^\/api\/dinka02\/anuncios\/(\d+)(?:\/(enviar-aprovacao|aprovar|devolver|revalidar|enviar))?$/);
       if (m) {
@@ -969,7 +1067,8 @@ function criarAnunciosMarketplace(deps) {
   }
 
   return { tratar, listar, preparar, editar, enviarAprovacao,
-    aprovar, devolver, revalidar, enviar, excluir };
+    aprovar, devolver, revalidar, enviar, excluir,
+    revalidarTodos, enviarAprovacaoTodos };
 }
 
 if (typeof module !== 'undefined' && module.exports) {

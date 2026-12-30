@@ -192,6 +192,72 @@ async function decifrar(env, guardado) {
   } catch { return null; }
 }
 
+// Resumo honesto das credenciais (1.4.0): quantos canais estão
+// conectados DE VERDADE (estado_real vindo da motos03), quantos têm
+// credencial mas não testaram, quantos faltam campo — e o PRÓXIMO
+// PASSO único, para o Renato não caçar onde parou. Nada aqui marca
+// conectado sem o estado real dizer conectado.
+function progressoCanal(canal, salvos) {
+  const def = ASSISTENTE[canal];
+  if (!def) return { salvos: 0, obrigatorios: 0 };
+  const obrigatorios = def.campos.filter((c) => c.obrigatorio);
+  const tem = (c) => (salvos || []).includes(c);
+  let feitos = obrigatorios.filter((c) => tem(c.chave)).length;
+  let total = obrigatorios.length;
+  if (canal === 'bling') { // código OU refresh_token conta um passo
+    total += 1;
+    if (tem('codigo') || tem('refresh_token')) feitos += 1;
+  }
+  return { salvos: feitos, obrigatorios: total };
+}
+function resumirCanais(canais) {
+  const lista = Array.isArray(canais) ? canais : [];
+  const resumo = { total: lista.length, conectados: 0,
+    prontos_para_testar: 0, com_erro: 0, sem_credencial: 0,
+    indisponiveis: 0 };
+  for (const c of lista) {
+    if (c.estado_real === 'conectado') resumo.conectados++;
+    else if (c.estado_real === 'pronto_para_testar' ||
+        c.tem_credencial) resumo.prontos_para_testar++;
+    else if (c.estado_real === 'erro') resumo.com_erro++;
+    else if (c.estado_real === 'indisponivel') resumo.indisponiveis++;
+    else resumo.sem_credencial++;
+  }
+  // Próximo passo: primeiro canal não conectado, na ordem do
+  // assistente — campo faltando, ou testar, ou o que falta exato.
+  let proximo = null;
+  for (const c of lista) {
+    if (c.estado_real === 'conectado') continue;
+    const faltando = (c.assistente && c.assistente.faltando) || [];
+    if (faltando.length) {
+      const campo = (c.campos || []).find((x) => x.chave === faltando[0]);
+      proximo = { canal: c.canal, nome: c.nome, acao: 'preencher_campo',
+        campo: faltando[0],
+        texto: 'Preencher "' + (campo ? campo.rotulo : faltando[0]) +
+          '" do ' + c.nome + ' no assistente abaixo (um campo por vez).' };
+    } else if (c.tem_credencial ||
+        c.estado_real === 'pronto_para_testar') {
+      proximo = { canal: c.canal, nome: c.nome, acao: 'testar',
+        texto: 'Usar "Testar conexão" no ' + c.nome +
+          ': a credencial já está guardada, falta o teste dizer conectado.' };
+    } else {
+      proximo = { canal: c.canal, nome: c.nome, acao: 'resolver_falta',
+        texto: (c.falta && c.falta[0]) ||
+          ('Começar o assistente do ' + c.nome + '.') };
+    }
+    break;
+  }
+  resumo.proximo_passo = proximo;
+  resumo.texto = resumo.conectados + ' de ' + resumo.total +
+    ' canais conectados' +
+    (resumo.prontos_para_testar
+      ? ', ' + resumo.prontos_para_testar + ' com credencial aguardando teste'
+      : '') +
+    (resumo.sem_credencial
+      ? ', ' + resumo.sem_credencial + ' sem credencial' : '') + '.';
+  return resumo;
+}
+
 function criarMarketplaces(deps) {
   const sql = deps && (deps.sql || deps.sqlNeon);
   if (!sql) throw new Error('criarMarketplaces precisa de { sql }');
@@ -320,11 +386,12 @@ function criarMarketplaces(deps) {
           link_autorizacao: linkAutorizacao,
           assistente: { campos_salvos: salvos,
             faltando: camposFaltando(canal, salvos),
-            completo: completo(canal, salvos) },
+            completo: completo(canal, salvos),
+            progresso: progressoCanal(canal, salvos) },
         });
       }
     }
-    return { ok: true, canais,
+    return { ok: true, canais, resumo: resumirCanais(canais),
       motos_disponivel: remoto.ok,
       ...(remoto.ok ? {} : { falta_motos: remoto.falta ||
         [remoto.erro || 'motos03 indisponível'] }),
@@ -475,5 +542,6 @@ function criarMarketplaces(deps) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { criarMarketplaces, ASSISTENTE,
-    CANAIS_ASSISTENTE, camposFaltando, completo, montarCredencial };
+    CANAIS_ASSISTENTE, camposFaltando, completo, montarCredencial,
+    progressoCanal, resumirCanais };
 }

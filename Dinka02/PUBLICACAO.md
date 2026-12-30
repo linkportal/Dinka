@@ -313,3 +313,83 @@ vermelho na 1.1.0 — agora compara com o package.json).
 Republicar: `node ferramentas/gerar-worker.cjs &&
 node ferramentas/publicar.cjs` (preserva secrets/bindings; a
 verificação confere dashboard/produtos-dia ao vivo, só leitura).
+
+## v1.4.0 (28/12/2026) — Menus reutilizáveis + lojas/marketplaces
+- **Objetos novos no framework-renato (0.3.0)**: `objetos/MenuLateral.cjs`
+  (submenu por assunto recolhível, busca sem acento, grupo da tela
+  ativa abre sozinho — Dinka01 + Motos03 AdminLayout) e
+  `objetos/MenuSuperior.cjs` (caminho Grupo › Tela + área "Meus
+  atalhos" editável: adicionar/remover/reordenar arrastando), com
+  métodos próprios e testes (`test/teste-menus.cjs`).
+- **Aplicado no Dinka02**: menu lateral em 6 assuntos (Principal,
+  Lojas e Marketplaces, Motos03, Operação, Publicações e
+  Atendimento, Sistema) com busca e grupos recolhíveis guardados no
+  navegador; barra superior com caminho da tela e **Meus atalhos**
+  editável no topo (+ Adicionar, ×, arrastar chip p/ reordenar,
+  arrastar tela do menu p/ virar atalho), persistente por
+  usuário/global via `/api/dinka02/atalhos` (sem login guarda neste
+  navegador e diz isso). Atalho agora aceita **todas as 30 telas**
+  (antes 17; Gestão/telas Motos03 eram recusadas).
+- Correção: o cabeçalho não tinha os ids que o script procurava
+  (`marca-nome`, `usuario-atual`, `botao-notificacoes`) e a abertura
+  inicial/atalhos morriam no erro — barra superior nova resolve.
+- **Credenciais**: `marketplaces/estado` traz `resumo` honesto
+  (conectados só com teste confirmado; ao vivo 0 de 8 registros,
+  todos `sem_credencial`), `proximo_passo` único com botão na tela
+  e progresso de campos obrigatórios por canal.
+- **Anúncios**: contadores da fila, busca/filtro na tela,
+  `POST /anuncios/revalidar-todos` (conferir fila contra o catálogo;
+  aprovação que quebrou volta p/ fila) e
+  `POST /anuncios/enviar-aprovacao-todos` (só rascunhos válidos;
+  não aprova nem envia — trava intacta). Fila ao vivo: 0 anúncios.
+- **Lojas**: painel de saúde da gestão absorvida (binding/token
+  reais de Kaiross01/Logzz02/InvistaTop01, falta exata se faltar).
+- Testes: 6 novos (`test/teste-v140.cjs`) + suíte completa verde;
+  Worker publicado preservando secrets/bindings, verificação ao
+  vivo no `ferramentas/publicar.cjs` (resumo, fila, atalhos 30 telas
+  ida-e-volta sem mudar a lista, menus na página).
+
+## 1.5.0 — Canais e Contenção separados (28/12/2026)
+Menu lateral: **Canais** (inventário de todos, isolado por loja) e
+**Contenção** (assistente passo a passo por canal: e-mail, Facebook
+conta+Página, Instagram, TikTok, YouTube, WhatsApp opcional).
+Casa Prática registrada como loja isolada (id 5), canais a_criar com
+checklist; sem CNPJ/CPF, sem gastar, só e-mail é opção válida,
+chip virtual só com segundo fator e risco registrado. Automação
+prepara tudo; dado real/senha/código são cliques do Renato. Piloto
+escritório virtual Paperclip/Habblaud dentro do Dinka02 com papéis
+e trava de aprovação; nada instalado pago, nada postado.
+
+## 1.6.0 — Inventário das 13 lojas + Casa Prática controlada (29/12/2026)
+Inventário declarado pelo Renato registrado em `lojas.dados.inventario13`
+(`api/inventario-lojas.cjs`, rotas `GET /api/dinka02/inventario-lojas` e
+`POST /api/dinka02/inventario-lojas/registrar`, idempotente, sem apagar):
+1–7 departamentos ainda juntos no Motos03 (Moto elétrica, Bike elétrica
+e convencional, Calçados, Joias, Íntimos, Imóveis/Investir em imóveis,
+Empilhadeiras/Logística e armazém), 8–11 Wix (invista.top,
+olxshop.net.br, Wix 3 (vazia), Wix 4 (vazia)), 12 Kaiross01 (ainda sem
+nada; papel provável fornecedor/API de produtos), 13 Casa Prática
+(vende produtos da plataforma Logzz02 — origem só interna, nome da
+plataforma fora da vitrine — com site próprio
+https://casapratica01.linkportal.workers.dev/). Motos03, Logzz02
+(plataforma/fornecedor interna, URL atualizada p/ logzz02 worker) e
+InvistaTop01 seguem como sistemas relacionados, sem contar nas 13 e
+sem duplicar (Kaiross01 id 2 e Casa Prática id 5 reaproveitados).
+Tela Lojas agrupada por origem (7+4+1+1) com botão de registrar;
+Dashboard conta 13. Canais: novo "Casa Prática — Site" (id 26) com o
+link casapratica01 no lugar do endereço antigo da página de vendas,
+caixa do site na Contenção, canais Wix ligados às lojas 8–11, redes da
+Casa Prática ligadas à loja 5 — Facebook segue `em_recurso`
+(checkpoint 29/12), intocado. Gestão das Lojas ganhou Casa Prática
+(`casapratica01`): lê produtos do catálogo público do site quando ele
+estiver no ar; enquanto não (site ainda 404 e Worker casapratica01
+inexistente na conta em 29/12), espelho/catálogo com a reserva
+verificada Aspirador R$139,99 + Progressiva R$150
+(`reserva_verificada`), sincronização idempotente pronta. Salvar na
+origem dela espera o Admin do site + secret `CASAPRATICA_ADMIN_TOKEN`;
+binding `API_CASAPRATICA01` entra na publicação quando o Worker
+existir (publicar.cjs confere e avisa). Catálogo unificado com fonte
+`casapratica01`: sincronização 111 produtos/63 categorias. Testes:
+novo `teste-inventario-lojas.cjs` + suíte completa verde. Worker
+1.6.0 publicado preservando secrets/bindings; registro rodado 2x ao
+vivo sem duplicar (16 linhas em lojas = 13 + 3 relacionados).

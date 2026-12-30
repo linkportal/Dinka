@@ -30,6 +30,8 @@ const { criarTelasMotos } = require('./telas-motos.cjs');
 const { criarDinka02, CONFIG } = require('./dinka02.cjs');
 const { criarAcesso } = require('./acesso.cjs');
 const { criarBackup } = require('./backup.cjs');
+const { criarContencao } = require('./contencao.cjs');
+const { criarInventarioLojas } = require('./inventario-lojas.cjs');
 
 // Backup padrão Motos03 (framework api/backup.cjs): todas as tabelas
 // de dados menos configurar/credenciais, restaurar por id sem apagar,
@@ -73,9 +75,12 @@ function montarManipulador() {
     { sql: sqlNeon, estadoCanais: (env) => marketplaces.estado(env) });
   const relatorio = criarRelatorio({ sql: sqlNeon });
   const gestaoLojas = criarGestaoLojas({ sql: sqlNeon });
-  const gestaoOutras = criarGestaoOutrasLojas({ sql: sqlNeon });
+  const gestaoOutras = criarGestaoOutrasLojas({ sql: sqlNeon,
+    produtosVerificadosCasa: sincronizar.PRODUTOS_LOGZZ_VERIFICADOS });
   const produtosDia = criarProdutosDia({ sql: sqlNeon });
   const telasMotos = criarTelasMotos({ sql: sqlNeon });
+  const contencao = criarContencao({ sql: sqlNeon });
+  const inventarioLojas = criarInventarioLojas({ sql: sqlNeon });
   const backup = criarBackup({ sql: sqlNeon, servico: config.servico,
     versao: config.versao, caminhoBase: '/api/dinka02/backup',
     exigirAdmin: exigirAdminBackup, auditar: auditarBackup,
@@ -102,6 +107,8 @@ function montarManipulador() {
     if (r) return r;
     r = await erp.tratar(req, env);
     if (r) return r;
+    r = await contencao.tratar(req, env); if (r) return r;
+    r = await inventarioLojas.tratar(req, env); if (r) return r;
     r = await backup.tratar(req, env);
     if (r) return r;
     r = await gestao.tratar(req, env);

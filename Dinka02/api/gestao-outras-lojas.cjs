@@ -1,5 +1,5 @@
-// Dinka02 — Gestão das outras lojas (absorção Kaiross01, Logzz02 e
-// InvistaTop01), no mesmo padrão da absorção do Motos03
+// Dinka02 — Gestão das outras lojas (absorção Kaiross01, Logzz02,
+// InvistaTop01 e Casa Prática), no mesmo padrão da absorção do Motos03
 // (api/gestao-lojas.cjs): produtos/imóveis, categorias e pedidos são
 // gerenciados aqui ESCREVENDO NA ORIGEM (Worker de cada loja, via
 // service binding + secret com o token Admin daquela loja) e um
@@ -37,6 +37,16 @@
 // Bindings: API_KAIROSS01 e API_INVISTATOP01 já existem no
 // publicar.cjs; API_LOGZZ02 (service logzz02) entra junto — fetch
 // entre workers.dev da mesma conta dá 404, binding resolve.
+// Casa Prática (loja 13, site casapratica01 novo): leitura dos
+// produtos pelo catálogo público do site quando ele estiver no ar;
+// enquanto não, espelho com os produtos verificados que ela vende
+// (Aspirador R$139,99, Progressiva R$150, origem interna Logzz02,
+// marcados reserva_verificada). Escrita na origem só quando o site
+// tiver Admin e o secret CASAPRATICA_ADMIN_TOKEN for gravado na
+// publicação; até lá salvar mostra essa falta exata e a gestão dos
+// produtos segue na origem interna (Gestão Logzz02). Binding
+// API_CASAPRATICA01 entra na publicação quando o Worker
+// casapratica01 existir na conta.
 'use strict';
 
 const LOJAS = {
@@ -62,6 +72,18 @@ const LOJAS = {
     principal: 'produtos', rotuloPrincipal: 'Produtos',
     categorias: null, pedidos: 'vendas',
     notaCategorias: 'Logzz02 não tem tabela de categorias: a ' +
+      'categoria é o campo "categoria" de cada produto.',
+  },
+  casapratica01: {
+    nome: 'Casa Prática', versaoOrigem: 'site novo (casapratica01)',
+    base: 'https://casapratica01.linkportal.workers.dev',
+    binding: 'API_CASAPRATICA01', secret: 'CASAPRATICA_ADMIN_TOKEN',
+    neonProjeto: 'casapratica01', neonBanco: 'neondb',
+    tipo: 'casapratica', leituraPublica: true,
+    tabelas: ['produtos'],
+    principal: 'produtos', rotuloPrincipal: 'Produtos',
+    categorias: null, pedidos: null,
+    notaCategorias: 'Casa Prática não tem tabela de categorias: a ' +
       'categoria é o campo "categoria" de cada produto.',
   },
   invistatop01: {
@@ -123,6 +145,8 @@ function slug(texto) {
 
 function criarGestaoOutrasLojas(deps) {
   const sql = deps && (deps.sql || deps.sqlNeon);
+  const produtosVerificadosCasa =
+    (deps && deps.produtosVerificadosCasa) || [];
   if (!sql) throw new Error('criarGestaoOutrasLojas precisa de { sql }');
   const json = (status, corpo) => new Response(JSON.stringify(corpo), {
     status, headers: { 'Content-Type': 'application/json; charset=utf-8',
@@ -151,14 +175,20 @@ function criarGestaoOutrasLojas(deps) {
   async function chamarOrigem(env, nome, metodo, rota, corpo) {
     const loja = lojaDe(nome);
     const token = env[loja.secret];
-    if (!token)
+    if (!token && !(loja.leituraPublica && metodo === 'GET'))
       throw erro(422, 'Falta o secret ' + loja.secret + ' no Worker ' +
         'dinka02 (token Admin da ' + loja.nome + ', letra A da ' +
         'configurar do Neon ' + loja.neonProjeto + '; o ' +
-        'ferramentas/publicar.cjs grava por dentro ao publicar).');
-    const init = { method: metodo, headers: {
-      'Content-Type': 'application/json',
-      'X-Admin-Token': token, Authorization: 'Bearer ' + token },
+        'ferramentas/publicar.cjs grava por dentro ao publicar).' +
+        (loja.tipo === 'casapratica'
+          ? ' A leitura dos produtos funciona sem ele; para salvar ' +
+            'na origem, o site casapratica01 precisa do Admin dele ' +
+            'publicado — até lá, gerencie os produtos na origem ' +
+            'interna (Gestão das Lojas → Logzz02).' : ''));
+    const init = { method: metodo, headers: Object.assign({
+      'Content-Type': 'application/json' },
+      token ? { 'X-Admin-Token': token,
+        Authorization: 'Bearer ' + token } : {}),
       body: corpo === undefined ? undefined : JSON.stringify(corpo) };
     let r;
     const binding = env[loja.binding];
@@ -199,8 +229,62 @@ function criarGestaoOutrasLojas(deps) {
     return preparadas.length;
   }
   // Lê uma tabela inteira da origem (sem gravar nada lá).
+  // Linha de produto da Casa Prática no formato do espelho/gestão,
+  // venha do site (nome/name, preco/price) ou da reserva verificada.
+  function normalizarProdutoCasa(p, reservaVerificada) {
+    const centavos = p.price_cents != null ? Number(p.price_cents)
+      : (p.preco_centavos != null ? Number(p.preco_centavos) : null);
+    const preco = centavos != null && Number.isFinite(centavos)
+      ? centavos / 100
+      : (p.preco != null ? Number(p.preco)
+        : (p.price != null ? Number(p.price) : null));
+    return {
+      id: p.id != null ? p.id : (p.origem_id || slug(p.nome || p.name)),
+      nome: String(p.nome || p.name || p.titulo || p.title || ''),
+      categoria: String(p.categoria || p.category || ''),
+      preco: Number.isFinite(preco) ? preco : null,
+      preco_original: p.preco_original != null
+        ? Number(p.preco_original) : null,
+      comissao: p.comissao != null ? Number(p.comissao) : null,
+      link_checkout: String(p.link_checkout || p.checkout_url ||
+        p.link || ''),
+      condicao: String(p.condicao || ''),
+      estoque: p.estoque != null ? Number(p.estoque)
+        : (p.stock != null ? Number(p.stock) : null),
+      ativo: p.ativo !== false && p.active !== false &&
+        p.status !== 'inactive',
+      dados: Object.assign({}, p.dados || {}, {
+        origem_interna: 'Logzz02',
+        site: 'https://casapratica01.linkportal.workers.dev/',
+        reserva_verificada: Boolean(reservaVerificada) }),
+    };
+  }
+  async function lerProdutosCasaPratica(env) {
+    let erroSite = '';
+    for (const rota of ['/api/dados/produtos?limite=5000',
+        '/api/produtos', '/api/products']) {
+      try {
+        const r = await chamarOrigem(env, 'casapratica01', 'GET', rota);
+        const lista = Array.isArray(r) ? r
+          : (r.produtos || r.dados || r.items || []);
+        if (Array.isArray(lista) && lista.length)
+          return lista.map((p) => normalizarProdutoCasa(p, false));
+        erroSite = rota + ' devolveu lista vazia';
+      } catch (e) { erroSite = e.message; }
+    }
+    const reserva = produtosVerificadosCasa
+      .filter((p) => p.ativo !== false && p.preco != null &&
+        p.link_checkout)
+      .map((p) => normalizarProdutoCasa(p, true));
+    if (reserva.length) return reserva;
+    throw erro(502, 'Casa Prática: site casapratica01 ainda sem ' +
+      'catálogo legível (' + erroSite + ') e sem produtos ' +
+      'verificados de reserva ligados nesta publicação.');
+  }
   async function lerTabelaOrigem(env, nome, tabela) {
     const loja = lojaDe(nome);
+    if (loja.tipo === 'casapratica' && tabela === 'produtos')
+      return lerProdutosCasaPratica(env);
     if (loja.tipo === 'invista' && tabela !== 'properties') {
       // Listas Admin paginadas do negocio.cjs (limit máx. 100).
       const linhas = [];
@@ -313,7 +397,8 @@ function criarGestaoOutrasLojas(deps) {
             tabelas: l.tabelas, principal: l.principal,
             rotulo_principal: l.rotuloPrincipal,
             categorias: l.categorias, pedidos: l.pedidos,
-            nota_categorias: l.notaCategorias || null })) });
+            nota_categorias: l.notaCategorias || null,
+            leitura_publica: Boolean(l.leituraPublica) })) });
       }
       const m = caminho.match(
         /^\/api\/dinka02\/gestao-outras\/([a-z0-9]+)(\/.*)?$/);

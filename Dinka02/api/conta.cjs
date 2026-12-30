@@ -58,10 +58,16 @@ create table if not exists auditoria (
 
 const COOKIE = 'dinka02_session';
 const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
-const TELAS = ['dashboard', 'lojas', 'marketplaces', 'produtos', 'crm',
-  'erp', 'financeiro', 'importacoes', 'assistente', 'auditoria',
-  'orquestrador', 'calendario', 'canais', 'inbox', 'manual',
-  'configuracoes', 'admin'];
+// Todas as telas do menu lateral (1.4.0): atalho pode ser qualquer
+// uma, inclusive Gestão e as telas Motos03 — antes a lista parava
+// em 17 e o atalho dessas telas era recusado.
+const TELAS = ['dashboard', 'lojas', 'marketplaces', 'produtos',
+  'gestao', 'impostos', 'custos', 'cupons', 'blog', 'seo',
+  'indicacoes', 'concorrentes', 'prospeccao', 'lembretes',
+  'tarefas_crm', 'crm', 'erp', 'relatorio', 'financeiro',
+  'importacoes', 'manual', 'orquestrador', 'calendario', 'canais', 'contencao',
+  'inbox', 'assistente', 'auditoria', 'backup', 'configuracoes',
+  'admin'];
 const ATALHOS_PADRAO = ['dashboard', 'produtos', 'orquestrador', 'inbox'];
 const MARCA_PADRAO = { nome: 'Dinka02', nome_completo: 'Dinka02 — orquestração',
   slogan: 'Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.',

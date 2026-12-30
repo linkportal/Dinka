@@ -17,6 +17,13 @@
 //               conferidos em 27/12; OAMERICAN FIT afiliação ativa
 //               sem oferta conferida; Macaquinho DivaSlim aguardando
 //               produtor desde 16/12). Nada inventado.
+// - Casa Prática: loja 13 do inventário (site casapratica01,
+//   landing/promoção). Tenta o catálogo público do site
+//   (/api/dados/produtos, /api/produtos, /api/products); enquanto o
+//   site não estiver no ar ou não expuser catálogo, entram só os
+//   produtos verificados que ela vende (Aspirador R$139,99 e
+//   Progressiva R$150, origem interna Logzz02), marcados em dados
+//   como reserva verificada — nunca preço inventado.
 // - InvistaTop01: invistatop01 (sem "-api") /api/properties público,
 //               8 imóveis exemplos recuperados do backup de 05/12/2026
 //               (conferidos ao vivo em 27/12/2026). As categorias vêm
@@ -56,6 +63,13 @@ const FONTES = {
     base: 'https://logzz02.linkportal.workers.dev',
     produtosUrl: null, // sem catálogo público; só verificados
     categoriasUrl: null, // derivadas dos verificados
+  },
+  casapratica01: {
+    loja: 'Casa Prática',
+    base: 'https://casapratica01.linkportal.workers.dev',
+    produtosUrl: null, // várias rotas tentadas em coletar()
+    categoriasUrl: null, // derivadas do campo categoria
+    binding: 'API_CASAPRATICA01',
   },
   invistatop01: {
     loja: 'InvistaTop01',
@@ -266,6 +280,64 @@ function mapearProdutoInvista(p) {
   };
 }
 
+// ---------- Casa Prática (loja 13; site casapratica01) ----------
+// Aceita o formato genérico do framework (nome/preco/categoria) e o
+// formato em inglês (name/price/category); preço em centavos só
+// quando o campo diz isso (price_cents/preco_centavos).
+function mapearProdutoCasaPratica(p, reservaVerificada) {
+  const centavos = numero(p.price_cents != null ? p.price_cents
+    : p.preco_centavos);
+  const preco = centavos != null ? centavos / 100
+    : numero(p.preco != null ? p.preco : p.price);
+  const antigo = numero(p.preco_original != null ? p.preco_original
+    : p.old_price);
+  return {
+    nome: texto(p.nome || p.name || p.titulo || p.title),
+    categoria: texto(p.categoria || p.category),
+    preco: preco != null && preco > 0 ? preco : null,
+    preco_original: antigo != null && preco != null && antigo > preco
+      ? antigo : null,
+    comissao: numero(p.comissao),
+    link_checkout: texto(p.link_checkout || p.checkout_url ||
+      p.link || FONTES.casapratica01.base + '/'),
+    condicao: texto(p.condicao),
+    fonte: 'casapratica01',
+    origem_id: texto(p.origem_id || p.id || slug(p.nome || p.name)),
+    ativo: p.ativo !== false && p.active !== false &&
+      p.status !== 'inactive',
+    dados: Object.assign({}, p.dados || {}, {
+      origem_interna: 'Logzz02',
+      site: FONTES.casapratica01.base + '/',
+      reserva_verificada: Boolean(reservaVerificada),
+      stock: numero(p.estoque != null ? p.estoque : p.stock),
+    }),
+  };
+}
+
+function mapearCategoriaCasaPratica(categoria) {
+  const n = texto(typeof categoria === 'object' && categoria
+    ? categoria.categoria : categoria);
+  return {
+    fonte: 'casapratica01',
+    origem_id: slug(n),
+    nome: n,
+    departamento: '',
+    ativo: true,
+    dados: { origem: 'casapratica01 (campo categoria)' },
+  };
+}
+
+// Produtos que a Casa Prática vende hoje, só os verificados com
+// preço/checkout conferidos (Aspirador e Progressiva). OAMERICAN
+// FIT e Macaquinho ficam fora: sem oferta conferida, não anunciar.
+function produtosCasaPraticaVerificados(produtosLogzz) {
+  const verificados = produtosLogzz || PRODUTOS_LOGZZ_PADRAO;
+  return verificados
+    .filter((p) => p.ativo !== false && numero(p.preco) != null &&
+      texto(p.link_checkout))
+    .map((p) => mapearProdutoCasaPratica(p, true));
+}
+
 // ---------- sincronização ----------
 
 function listaDe(dados, url) {
@@ -342,6 +414,34 @@ async function coletar(fonte, ctx) {
     const produtos = verificados.map(mapearProdutoLogzz);
     const nomes = [...new Set(produtos.map((p) => p.categoria).filter(Boolean))];
     return { categorias: nomes.map(mapearCategoriaLogzz), produtos };
+  }
+  if (fonte === 'casapratica01') {
+    // Site novo: tenta o catálogo público dele; se ainda não estiver
+    // no ar ou não expuser produtos, usa a reserva verificada e diz
+    // isso em dados (reserva_verificada) — sincronização pronta e
+    // idempotente para quando o site publicar o catálogo.
+    let itens = null;
+    let erroSite = '';
+    for (const rota of ['/api/dados/produtos?limite=5000',
+        '/api/produtos', '/api/products']) {
+      try {
+        itens = await buscarLista(fetchImpl, env, fonte,
+          FONTES.casapratica01.base + rota);
+        if (itens.length) break;
+        erroSite = rota + ' devolveu lista vazia';
+        itens = null;
+      } catch (e) { erroSite = e.message; }
+    }
+    const produtos = itens
+      ? itens.map((p) => mapearProdutoCasaPratica(p, false))
+      : produtosCasaPraticaVerificados(produtosLogzz);
+    if (!produtos.length)
+      throw new Error('casapratica01 sem catálogo legível (' +
+        erroSite + ') e sem produtos verificados de reserva');
+    const nomes = [...new Set(produtos.map((p) => p.categoria)
+      .filter(Boolean))];
+    return { categorias: nomes.map(mapearCategoriaCasaPratica),
+      produtos };
   }
   if (fonte === 'invistatop01') {
     const itens = await buscarLista(fetchImpl, env, fonte,
@@ -478,5 +578,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mapearCategoriaKaiross, mapearProdutoKaiross,
     mapearCategoriaLogzz, mapearProdutoLogzz,
     mapearCategoriaInvista, mapearProdutoInvista,
+    mapearCategoriaCasaPratica, mapearProdutoCasaPratica,
+    produtosCasaPraticaVerificados,
   };
 }

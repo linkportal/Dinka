@@ -16,12 +16,46 @@
     font-size:12px;font-weight:700}
   .selo.demo{background:var(--info);color:#04182e}
   main{display:flex;min-height:calc(100vh - 60px)}
-  nav{width:220px;background:var(--painel);border-right:1px solid var(--linha);padding:12px}
-  nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--texto);
-    padding:10px 12px;border-radius:8px;cursor:pointer;font-size:15px}
-  nav button.ativo{background:var(--painel2);color:var(--destaque);font-weight:700}
-  .menu-grupo{color:var(--suave);font-size:12px;text-transform:uppercase;
-    letter-spacing:.06em;margin:14px 12px 4px;font-weight:700}
+  nav{width:240px;flex:none;background:var(--painel);border-right:1px solid var(--linha);padding:12px}
+  /* Objeto MenuLateral (framework-renato/objetos/MenuLateral.cjs):
+     submenu por assunto recolhível, como Dinka01 + Motos03. */
+  .menu-busca{width:100%;margin:0 0 12px;padding:8px 10px}
+  .menu-grupo-bloco{margin-bottom:10px}
+  .menu-grupo-titulo{display:flex;justify-content:space-between;align-items:center;
+    width:100%;background:none;border:0;cursor:pointer;padding:7px 10px;
+    text-transform:uppercase;letter-spacing:.06em;font-size:11px;font-weight:700;
+    color:var(--suave)}
+  .menu-grupo-bloco.com-ativa .menu-grupo-titulo{color:var(--destaque)}
+  .menu-chevron{transition:transform .2s}
+  .menu-grupo-bloco:not(.aberto) .menu-chevron{transform:rotate(-90deg)}
+  .menu-grupo-bloco:not(.aberto) .menu-itens{display:none}
+  .menu-item{display:block;width:100%;text-align:left;background:none;border:0;
+    color:var(--texto);padding:9px 12px;border-radius:8px;cursor:pointer;font-size:14px}
+  .menu-item:hover{background:var(--painel2)}
+  .menu-item.ativo{background:var(--painel2);color:var(--destaque);font-weight:700;
+    box-shadow:inset 2px 0 var(--destaque)}
+  .menu-vazio{color:var(--suave);font-size:13px;padding:8px 10px}
+  /* Objeto MenuSuperior (framework-renato/objetos/MenuSuperior.cjs):
+     caminho Grupo › Tela + área "Meus atalhos" editável no topo. */
+  .barra-superior{display:flex;gap:16px;align-items:center;flex-wrap:wrap;
+    width:100%;border-top:1px solid var(--linha);padding-top:10px}
+  .caminho-tela{color:var(--suave);font-size:13px;white-space:nowrap}
+  .caminho-tela strong{color:var(--texto)}
+  .meus-atalhos{display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:1}
+  .meus-atalhos-titulo{color:var(--suave);font-size:12px;text-transform:uppercase;
+    letter-spacing:.06em;font-weight:700}
+  .atalho-chip{display:inline-flex;align-items:center;gap:2px;background:var(--painel2);
+    border:1px solid var(--linha);border-radius:999px;padding:2px 4px 2px 12px}
+  .atalho-chip.ativo{border-color:var(--destaque)}
+  .atalho-abrir{background:none;border:0;color:var(--texto);cursor:pointer;
+    font-size:13px;padding:4px 2px}
+  .atalho-chip.ativo .atalho-abrir{color:var(--destaque);font-weight:700}
+  .atalho-remover{background:none;border:0;color:var(--suave);cursor:pointer;
+    font-size:15px;line-height:1;padding:2px 6px;border-radius:999px}
+  .atalho-remover:hover{color:var(--erro)}
+  .atalho-adicionar{width:auto;margin:0;padding:6px 8px;font-size:13px}
+  .meus-atalhos.arrastando{outline:2px dashed var(--destaque);outline-offset:4px;
+    border-radius:12px}
   section{flex:1;padding:20px;max-width:1180px}
   h2{margin:0 0 6px} .explica{color:var(--suave);margin:0 0 16px;max-width:760px}
   .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
@@ -56,21 +90,34 @@
   .chave{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:16px;margin:12px 0}
   .chave .linha{display:flex;gap:10px} .chave input{flex:1}
   small{color:var(--suave)} a{color:var(--info)}
-  @media(max-width:760px){main{flex-direction:column}nav{width:auto;display:flex;flex-wrap:wrap}
-    nav button{width:auto}}
+  @media(max-width:760px){main{flex-direction:column}nav{width:auto}
+    .menu-itens{display:flex;flex-wrap:wrap}.menu-item{width:auto}}
 </style>
 </head>
 <body>
 <header>
-  <h1>Dinka02</h1>
-  <span class="sub">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
-  <span class="selo" id="selo-versao">v1.2.0</span>
+  <h1 id="marca-nome">Dinka02</h1>
+  <span class="sub" id="marca-slogan">Orquestração das suas lojas, marketplaces, CRM, ERP e publicações — num lugar só.</span>
+  <span class="selo" id="selo-versao">v1.4.0</span>
   <span class="selo demo" id="selo-modo" hidden>demonstração local — nada gravado, nada postado</span>
   <span class="selo demo" id="selo-desenvolvimento" hidden>desenvolvimento — acesso direto ativo</span>
   <button class="acao" id="acesso-direto" hidden>Acesso direto (desenvolvimento)</button>
+  <span class="sub" id="usuario-atual"></span>
+  <button class="secundario" id="botao-notificacoes">Notificações</button>
+  <div class="barra-superior">
+    <span class="caminho-tela" id="caminho-tela"></span>
+    <div id="atalhos-topo"></div>
+    <small id="atalhos-onde"></small>
+  </div>
 </header>
 <main>
-  <nav id="menu"></nav>
+  <nav id="menu">
+    <input class="menu-busca" id="menu-busca" type="search"
+      placeholder="Buscar tela no menu…" aria-label="Buscar tela no menu">
+    <div id="menu-grupos"></div>
+    <p><small>Arraste uma tela do menu para “Meus atalhos” no topo.
+      Clique no assunto para recolher/abrir o submenu.</small></p>
+  </nav>
   <section id="tela"></section>
 </main>
 <div id="mensagem" role="status"></div>
@@ -392,6 +439,12 @@ const ObjetoAnuncios = {
     { method: 'POST', body: JSON.stringify(corpo || {}) }),
   excluir: (id) => Transporte.chamar('/api/dinka02/anuncios/' + id,
     { method: 'DELETE' }),
+  revalidarTodos: () => Transporte.chamar(
+    '/api/dinka02/anuncios/revalidar-todos',
+    { method: 'POST', body: '{}' }),
+  enviarAprovacaoTodos: () => Transporte.chamar(
+    '/api/dinka02/anuncios/enviar-aprovacao-todos',
+    { method: 'POST', body: '{}' }),
 };
 function baixar(nome, texto, tipo) {
   const a = document.createElement('a');
@@ -588,18 +641,115 @@ const TELAS = {
 
   async lojas() {
     const lojas = await ObjetoLojas.listar();
-    tela().innerHTML = cabecalho('Lojas',
-      'As lojas que o Dinka02 orquestra. A loja própria fica no centro; fontes de produto são substituíveis.') +
-      tabela([['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>'],
-        ['Tipo', (l) => esc(l.tipo)], ['Endereço', (l) => l.url ? '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.url) + '</a>' : '—'],
-        ['Plataforma', (l) => esc(l.plataforma)], ['Estado', (l) => seloEstado(l.estado)],
-        ['Observação', (l) => esc(l.observacao)]], lojas) +
+    // Saúde da gestão absorvida: ligação interna (binding) e token
+    // da loja presentes ou a falta exata — sem fingir conectado.
+    let saudeHtml = '';
+    try {
+      const g = await Transporte.chamar('/api/dinka02/gestao-outras/lojas');
+      saudeHtml = '<h3>Gestão das lojas absorvidas</h3>' +
+        '<p class="explica">Kaiross01, Logzz02, Casa Prática e ' +
+        'InvistaTop01 são geridas daqui (Gestão das Lojas). Motos03 ' +
+        'entra pela mesma tela. Abaixo, o que está ligado de verdade ' +
+        'e o que falta. Casa Prática lê os produtos sem token ' +
+        '(catálogo do site ou reserva verificada); salvar na origem ' +
+        'dela espera o Admin do site casapratica01.</p>' +
+        tabela([['Loja', (l) => '<strong>' + esc(l.nome) + '</strong>' +
+            '<br><small>' + esc(l.base || '') + '</small>'],
+          ['Ligação interna', (l) => l.binding_presente
+            ? 'presente (' + esc(l.binding) + ')'
+            : 'FALTA o binding ' + esc(l.binding) +
+              ' — republicar o Worker dinka02' +
+              (l.leitura_publica
+                ? ' (a leitura tenta o endereço público e a reserva ' +
+                  'verificada enquanto isso)' : '')],
+          ['Token da loja', (l) => l.token_configurado
+            ? 'configurado no servidor'
+            : l.leitura_publica
+              ? 'sem token ainda: leitura dos produtos funciona; ' +
+                'salvar na origem espera o Admin do site'
+              : 'FALTA o token Admin da loja no servidor — ' +
+                'republicar grava por dentro da configurar dela'],
+          ['Ações', () => '<button class="secundario" ' +
+            'data-abrir-gestao> Abrir Gestão das Lojas</button>']],
+          g.lojas || []);
+    } catch (e) {
+      saudeHtml = '<div class="trava">Não consegui ler a saúde da ' +
+        'gestão das lojas: ' + esc(e.message) + '</div>';
+    }
+    // Inventário das 13 lojas (declarado 29/12/2026), agrupado por
+    // origem. Motos03/Logzz02/InvistaTop01 são sistemas relacionados
+    // e não contam nas 13.
+    const inventario = lojas.filter((l) => l.dados &&
+      l.dados.inventario13)
+      .sort((a, b) => a.dados.inventario13.numero -
+        b.dados.inventario13.numero);
+    const relacionados = lojas.filter((l) => !(l.dados &&
+      l.dados.inventario13));
+    const grupos = [['Motos03', 'Motos03 — 7 departamentos ainda juntos'],
+      ['Wix', 'Wix — 4 sites'], ['Kaiross01', 'Kaiross01'],
+      ['Casa Prática', 'Casa Prática']];
+    const linhaLoja = [
+      ['#', (l) => l.dados && l.dados.inventario13
+        ? l.dados.inventario13.numero : '—'],
+      ['Nome', (l) => '<strong>' + esc(l.nome) + '</strong>' +
+        (l.dados && l.dados.inventario13
+          ? '<br><small>' + esc(l.dados.inventario13.papel) + '</small>'
+          : l.dados && l.dados.relacao_inventario
+            ? '<br><small>' + esc(l.dados.relacao_inventario) +
+              '</small>' : '')],
+      ['Endereço', (l) => l.url
+        ? '<a href="' + esc(l.url) + '" target="_blank" ' +
+          'rel="noopener">' + esc(l.url) + '</a>' : '—'],
+      ['Plataforma', (l) => esc(l.plataforma)],
+      ['Estado', (l) => seloEstado(l.estado)],
+      ['Observação', (l) => esc(l.observacao)]];
+    tela().innerHTML = cabecalho('Lojas — inventário das 13',
+      'Suas 13 lojas (declarado em 29/12/2026): 7 departamentos ' +
+      'ainda juntos no Motos03, 4 sites Wix, Kaiross01 e Casa ' +
+      'Prática. Registradas: ' + inventario.length + ' de 13. ' +
+      'Motos03, Logzz02 e InvistaTop01 são os sistemas relacionados ' +
+      'e não contam nas 13.') +
+      '<p><button class="acao" id="registrar-inventario">' +
+      'Registrar/atualizar o inventário das 13 lojas</button> ' +
+      '<small>Idempotente: rodar de novo atualiza sem duplicar e ' +
+      'sem apagar nada. Também atualiza o link do site da Casa ' +
+      'Prática nos Canais/Contenção.</small></p>' +
+      (inventario.length
+        ? grupos.map(([grupo, titulo]) => {
+            const doGrupo = inventario.filter((l) =>
+              l.dados.inventario13.grupo === grupo);
+            return doGrupo.length
+              ? '<h3>' + titulo + ' (' + doGrupo.length + ')</h3>' +
+                tabela(linhaLoja, doGrupo) : '';
+          }).join('')
+        : '<div class="trava">Inventário ainda não registrado: ' +
+          'clique em “Registrar/atualizar o inventário das 13 ' +
+          'lojas”.</div>' + tabela(linhaLoja, lojas)) +
+      (relacionados.length
+        ? '<h3>Sistemas relacionados (não contam nas 13)</h3>' +
+          tabela(linhaLoja, relacionados) : '') +
+      saudeHtml +
       '<h3>Cadastrar loja</h3><form class="grade" id="f-loja">' +
       '<label>Nome<input name="nome" required></label>' +
       '<label>Tipo<select name="tipo"><option>loja_propria</option><option>afiliado</option><option>vitrine</option></select></label>' +
       '<label>Endereço<input name="url" placeholder="https://"></label>' +
       '<label>Plataforma<input name="plataforma"></label>' +
       '<div><button class="acao">Salvar loja</button></div></form>';
+    tela().querySelectorAll('[data-abrir-gestao]').forEach((b) =>
+      b.onclick = () => abrir('gestao'));
+    document.getElementById('registrar-inventario').onclick =
+      async () => {
+        try {
+          const r = await Transporte.chamar(
+            '/api/dinka02/inventario-lojas/registrar',
+            { method: 'POST', body: '{}' });
+          Mensagem.ok(r.mensagem + ' Site da Casa Prática: ' +
+            (r.site_casa_pratica.no_ar ? 'no ar'
+              : 'ainda não respondia (' +
+                r.site_casa_pratica.detalhe + ')') + '.');
+          TELAS.lojas();
+        } catch (e) { Mensagem.erro(e.message); }
+      };
     ligarFormulario('f-loja', async (d) => { await ObjetoLojas.salvar(d); TELAS.lojas(); });
   },
 
@@ -615,6 +765,19 @@ const TELAS = {
       return;
     }
     const registros = dados.canais || [];
+    const resumoMkt = dados.resumo || {};
+    const proximo = resumoMkt.proximo_passo || null;
+    const resumoHtml = '<div class="pacote"><strong>Credenciais: ' +
+      esc(resumoMkt.texto || 'estado lido dos canais.') + '</strong>' +
+      (proximo
+        ? '<p style="margin:8px 0 0"><strong>Próximo passo:</strong> ' +
+          esc(proximo.texto) + ' <button class="acao" id="mkt-proximo">' +
+          (proximo.acao === 'testar' ? 'Testar agora'
+            : 'Abrir o assistente') + '</button></p>'
+        : '<p style="margin:8px 0 0">Todos os canais conectados e testados.</p>') +
+      '<p style="margin:8px 0 0"><small>Conectado aqui é só o que o ' +
+      'teste de conexão confirmou no canal — credencial salva sem ' +
+      'teste aparece como aguardando teste, nunca como conectado.</small></p></div>';
     const seloReal = (estado) => seloEstado(
       estado === 'conectado' ? 'vinculado'
       : estado === 'pronto_para_testar' ? 'aguardando_aprovacao'
@@ -625,6 +788,7 @@ const TELAS = {
       'Cada campo salvo fica cifrado e nunca aparece de novo na tela. ' +
       'Ao completar, o sistema envia a credencial cifrada para a motos03 ' +
       'guardar no Neon do Motos — você não cola token de outro sistema aqui.') +
+      resumoHtml +
       (dados.motos_disponivel ? '' :
         '<div class="trava"><strong>Estado real indisponível agora:</strong> ' +
         esc((dados.falta_motos || []).join(' ')) +
@@ -637,7 +801,11 @@ const TELAS = {
             ' em ' + esc(String(c.ultimo_teste.em || '').slice(0, 16).replace('T', ' ')) + '</small>' : '')],
         ['O que falta', (c) => esc((c.falta || []).join(' ') || '—')],
         ['Campos salvos no assistente', (c) => esc(
-          (c.assistente.campos_salvos || []).join(', ') || 'nenhum')],
+          (c.assistente.campos_salvos || []).join(', ') || 'nenhum') +
+          (c.assistente.progresso
+            ? '<br><small>' + c.assistente.progresso.salvos + ' de ' +
+              c.assistente.progresso.obrigatorios +
+              ' campos obrigatórios</small>' : '')],
         ['Ações', (c) => '<button class="acao" data-assistente="' + c.canal + '|' +
             (c.channel_site_id || '') + '">Configurar passo a passo</button> ' +
           '<button class="secundario" data-testar-canal="' + c.canal + '|' +
@@ -665,6 +833,16 @@ const TELAS = {
           String(c.channel_site_id || '') === id);
         if (reg) desenharAssistente(reg, null);
       });
+    const btnProximo = document.getElementById('mkt-proximo');
+    if (btnProximo && proximo) btnProximo.onclick = () => {
+      const reg = registros.find((c) => c.canal === proximo.canal);
+      if (!reg) return;
+      if (proximo.acao === 'testar') {
+        const b = tela().querySelector('[data-testar-canal="' +
+          reg.canal + '|' + (reg.channel_site_id || '') + '"]');
+        if (b) b.click();
+      } else desenharAssistente(reg, null);
+    };
     function desenharAssistente(reg, passoForcado) {
       const salvos = reg.assistente.campos_salvos || [];
       const faltando = reg.assistente.faltando || [];
@@ -811,6 +989,28 @@ const TELAS = {
         '<div><button class="acao">Preparar anúncios (rascunho)</button></div></form>' +
         '<h4>Fila de anúncios (' + (fila.resumo ? fila.resumo.total : 0) +
         ')</h4>' +
+        '<p class="explica">' +
+        (fila.resumo
+          ? fila.resumo.aguardando_aprovacao + ' aguardando sua aprovação · ' +
+            fila.resumo.prontos_sem_credencial + ' prontos sem credencial · ' +
+            fila.resumo.aprovados + ' aprovados · ' +
+            fila.resumo.enviados + ' enviados · ' +
+            fila.resumo.com_erro_validacao + ' com erro de validação · ' +
+            fila.resumo.rascunhos_validos + ' rascunhos válidos'
+          : '') + '</p>' +
+        '<p><button class="secundario" id="an-revalidar-todos">' +
+        'Conferir a fila inteira contra o catálogo</button> ' +
+        '<button class="secundario" id="an-aprovacao-todos">' +
+        'Enviar rascunhos válidos para aprovação</button></p>' +
+        '<form class="grade" id="f-an-filtro">' +
+        '<label>Buscar na fila<input id="an-busca" ' +
+        'placeholder="produto, título, canal…"></label>' +
+        '<label>Estado<select id="an-estado"><option value="">todos</option>' +
+        ['rascunho', 'aguardando_aprovacao', 'aprovado',
+         'pronto_sem_credencial', 'enviado', 'erro'].map((e) =>
+          '<option value="' + e + '">' + e.replace(/_/g, ' ') +
+          '</option>').join('') + '</select></label></form>' +
+        '<div id="an-fila-tabela">' +
         tabela([['Produto / canal', (a) => '<strong>' +
             esc(a.produto_nome_atual || (a.dados || {}).produto_nome || '') +
             '</strong><br>' + esc(a.canal_nome || a.canal) +
@@ -830,7 +1030,49 @@ const TELAS = {
           ['O que falta de credencial', (a) => esc(
             (a.falta_credencial || []).join(' ') || '— nada: conectado')],
           ['Ações', botoes]], fila.anuncios || []) +
-        '<div id="anuncio-editar"></div>';
+        '</div><div id="anuncio-editar"></div>';
+      // Busca/filtro na fila já lida (sem nova chamada) + massa.
+      const desenharFilaFiltrada = () => {
+        const termo = (document.getElementById('an-busca').value || '')
+          .toLowerCase();
+        const estado = document.getElementById('an-estado').value;
+        const filtrados = (fila.anuncios || []).filter((a) =>
+          (!estado || a.estado === estado) &&
+          (!termo || (String(a.produto_nome_atual || '') + ' ' +
+            a.titulo + ' ' + (a.canal_nome || a.canal))
+            .toLowerCase().includes(termo)));
+        document.getElementById('an-fila-tabela').innerHTML =
+          '<p><small>' + filtrados.length + ' de ' +
+          (fila.anuncios || []).length + ' anúncio(s)</small></p>' +
+          tabela([['Produto / canal', (a) => '<strong>' +
+              esc(a.produto_nome_atual || (a.dados || {}).produto_nome || '') +
+              '</strong><br>' + esc(a.canal_nome || a.canal)],
+            ['Estado', (a) => seloEstado(a.estado)],
+            ['Validação do canal', listaErros],
+            ['O que falta de credencial', (a) => esc(
+              (a.falta_credencial || []).join(' ') || '— nada: conectado')],
+            ['Ações', botoes]], filtrados);
+        ligarBotoesAnuncios();
+      };
+      document.getElementById('an-busca').oninput = desenharFilaFiltrada;
+      document.getElementById('an-estado').onchange = desenharFilaFiltrada;
+      document.getElementById('an-revalidar-todos').onclick = async () => {
+        try {
+          const r = await ObjetoAnuncios.revalidarTodos();
+          Mensagem.ok(r.mensagem);
+        } catch (e) { Mensagem.erro(e.message); }
+        desenharAnuncios();
+      };
+      document.getElementById('an-aprovacao-todos').onclick = async () => {
+        if (!confirm('Enviar todos os rascunhos válidos para a fila ' +
+            'de aprovação? Isso não aprova nem envia ao canal — ' +
+            'você aprova um a um depois.')) return;
+        try {
+          const r = await ObjetoAnuncios.enviarAprovacaoTodos();
+          Mensagem.ok(r.mensagem);
+        } catch (e) { Mensagem.erro(e.message); }
+        desenharAnuncios();
+      };
       ligarFormulario('f-anuncio-preparar', async (d) => {
         const canais = (fila.canais || []).map((c) => c.canal)
           .filter((c) => d['canal_' + c]);
@@ -846,6 +1088,7 @@ const TELAS = {
         Mensagem.ok(r.mensagem);
         desenharAnuncios();
       });
+      const ligarBotoesAnuncios = () => {
       caixa.querySelectorAll('[data-an-acao]').forEach((b) =>
         b.onclick = async () => {
           const [acao, id] = b.dataset.anAcao.split('|');
@@ -913,6 +1156,8 @@ const TELAS = {
             desenharAnuncios();
           });
         });
+      };
+      ligarBotoesAnuncios();
     }
   },
   async produtos() {
@@ -1404,30 +1649,108 @@ Object.assign(TELAS, {
   },
 
   async canais() {
-    const canais = await ObjetoCanais.listar();
-    const grupo = (g, titulo) => '<h3>' + titulo + '</h3>' + tabela([
-      ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],
-      ['Tipo', (c) => esc(c.tipo)], ['Papel (contenção)', (c) => esc(c.papel)],
-      ['Estado', (c) => seloEstado(c.estado)], ['Observação', (c) => esc(c.observacao)],
-    ], canais.filter((c) => c.grupo === g));
-    tela().innerHTML = cabecalho('Canais e Contenção',
-      'Inventário vivo dos canais: principal e reserva por tipo, estado de cada um. ' +
-      'Reserva morno e legítimo, com dados reais; se bloquear, estuda-se o motivo, corrige-se a causa e recorre-se pelos canais oficiais — nunca repetir o erro.') +
-      '<div class="trava"><strong>Casa Prática:</strong> nome aprovado. A criação das contas é com os seus dados reais, ' +
-      'clique seu (senha e código nunca no chat). Depois: completar perfil, foto sem rosto, bio, primeiro post de ' +
-      'apresentação sem link, 1 post por dia no início. O orquestrador já prepara tudo sem postar.</div>' +
-      grupo('redes_sociais', 'Redes sociais — Casa Prática') +
-      grupo('marketplaces', 'Marketplaces') +
-      grupo('sites', 'Sites tipo Wix') +
-      '<h3>Cadastrar canal</h3><form class="grade" id="f-canal">' +
-      '<label>Nome<input name="nome" required></label>' +
-      '<label>Tipo<select name="tipo"><option>facebook</option><option>instagram</option><option>tiktok</option>' +
-      '<option>youtube</option><option>whatsapp</option><option>email</option><option>marketplace</option><option>site</option></select></label>' +
-      '<label>Grupo<select name="grupo"><option>redes_sociais</option><option>marketplaces</option><option>sites</option></select></label>' +
-      '<label>Papel<select name="papel"><option>principal</option><option>reserva</option></select></label>' +
-      '<label>Endereço/@<input name="url"></label>' +
-      '<div><button class="acao">Salvar canal</button></div></form>';
-    ligarFormulario('f-canal', async (d) => { d.estado = 'a_criar'; await ObjetoCanais.salvar(d); TELAS.canais(); });
+    const r = await Transporte.chamar('/api/contencao');
+    const nomeLoja = (id) => { const l = r.lojas.find((x) => x.id === id);
+      return l ? l.nome : 'Sem loja (comum)'; };
+    const grupos = [['redes_sociais','Redes sociais'],
+      ['marketplaces','Marketplaces'], ['sites','Sites']];
+    tela().innerHTML = cabecalho('Canais',
+      'Todos os canais que existem, separados por loja: cada loja ' +
+      'com seus canais, sem vincular uma loja na outra nem nas suas ' +
+      'contas pessoais. Criar canal novo é na tela Contenção.') +
+      grupos.map(([g,titulo]) => '<h3>' + titulo + '</h3>' + tabela([
+        ['Canal', (c) => '<strong>' + esc(c.nome) + '</strong>'],
+        ['Loja', (c) => esc(nomeLoja(c.loja_id))],
+        ['Tipo', (c) => esc(c.tipo)],
+        ['Papel', (c) => esc(c.papel)],
+        ['Estado', (c) => seloEstado(c.estado)],
+        ['Endereço/@', (c) => c.url
+          ? '<a href="' + esc(c.url) + '" target="_blank" ' +
+            'rel="noopener">' + esc(c.url) + '</a>'
+          : esc(c.identificador || '—')],
+        ['Observação', (c) => esc(c.observacao || '')],
+      ], r.canais.filter((c) => c.grupo === g))).join('');
+  },
+
+  async contencao() {
+    const r = await Transporte.chamar('/api/contencao');
+    const tipos = Object.keys(r.planos);
+    const canalDe = (tipo) => r.canais.find((c) => c.tipo === tipo &&
+      c.grupo === 'redes_sociais' && c.papel === 'principal');
+    tela().innerHTML = cabecalho('Contenção — criar canais com automação',
+      'A automação prepara tudo (nome, bio, foto, textos, ordem e ' +
+      'aquecimento) e deixa só os seus cliques: dados reais, senha e ' +
+      'código. Cada loja isolada, sem CNPJ/CPF agora e sem gastar; ' +
+      'pode ficar só no e-mail, sem WhatsApp.') +
+      '<div class="trava"><strong>Regras:</strong><ul>' +
+      r.regras.map((x) => '<li>' + esc(x) + '</li>').join('') +
+      '</ul></div>' +
+      (() => {
+        const site = r.canais.find((c) => c.tipo === 'site' &&
+          String(c.nome).toLowerCase().startsWith('casa prática'));
+        const lojaCasa = r.lojas.find((l) => l.nome === 'Casa Prática');
+        const urlSite = (site && site.url) || (lojaCasa && lojaCasa.url) ||
+          'https://casapratica01.linkportal.workers.dev/';
+        return '<h3>Site da loja — Casa Prática</h3>' +
+          '<div class="chave"><strong>Casa Prática — Site</strong> ' +
+          (site ? seloEstado(site.estado) : seloEstado('a_criar')) +
+          '<p><a href="' + esc(urlSite) + '" target="_blank" ' +
+          'rel="noopener">' + esc(urlSite) + '</a><br>' +
+          esc((site && site.observacao) ||
+            'Site próprio casapratica01 (landing/promoção).') +
+          '</p><p><small>É este o link da loja para divulgar; a ' +
+          'página antiga da plataforma não é mais o endereço da ' +
+          'Casa Prática. O estado do Facebook não muda com isso.</small></p></div>';
+      })() +
+      '<h3>Assistente por canal — Casa Prática</h3>' +
+      '<p>Bio pronta: <em>' + esc(r.bio_padrao) + '</em></p>' +
+      tipos.map((tipo) => {
+        const plano = r.planos[tipo]; const canal = canalDe(tipo);
+        const passos = (canal && canal.dados && canal.dados.passos) ||
+          plano.passos.map(([dono, texto]) =>
+            ({ dono, texto, feito: dono === 'automacao' }));
+        return '<div class="chave"><strong>' + esc(plano.rotulo) +
+          '</strong> ' + (canal ? seloEstado(canal.estado)
+            : seloEstado('a_criar')) +
+          '<p><small>Custo: ' + esc(plano.custo) + '</small><br>' +
+          esc(plano.observacao) + '</p><ol>' +
+          passos.map((passo, i) => '<li>' +
+            (passo.feito ? '✓ ' : '○ ') +
+            '<strong>' + (passo.dono === 'renato'
+              ? 'Você: ' : 'Automação: ') + '</strong>' +
+            esc(passo.texto) +
+            (canal && !passo.feito
+              ? ' <button class="secundario" data-passo="' + canal.id +
+                ':' + i + '">Marcar feito</button>' : '') +
+            '</li>').join('') + '</ol>' +
+          '<button class="acao" data-preparar="' + tipo + '">' +
+          (canal ? 'Preparar/atualizar checklist' : 'Preparar este canal') +
+          '</button></div>';
+      }).join('') +
+      '<h3>Escritório virtual — Paperclip / Habblaud</h3>' +
+      '<p>' + esc(r.escritorio.piloto) + '</p>' + tabela([
+        ['Papel', (x) => '<strong>' + esc(x[0]) + '</strong>'],
+        ['O que faz', (x) => esc(x[1])],
+      ], r.escritorio.papeis);
+    tela().querySelectorAll('[data-preparar]').forEach((b) =>
+      b.onclick = async () => {
+        try {
+          const resp = await Transporte.chamar('/api/contencao/preparar',
+            { method: 'POST', body: JSON.stringify(
+              { tipo: b.dataset.preparar, loja_nome: 'Casa Prática' }) });
+          Mensagem.ok(resp.mensagem); TELAS.contencao();
+        } catch (e) { Mensagem.erro(e.message); }
+      });
+    tela().querySelectorAll('[data-passo]').forEach((b) =>
+      b.onclick = async () => {
+        const [id, passo] = b.dataset.passo.split(':');
+        try {
+          await Transporte.chamar('/api/contencao/canal/' + id,
+            { method: 'POST', body: JSON.stringify(
+              { passo: Number(passo), feito: true }) });
+          Mensagem.ok('Passo marcado.'); TELAS.contencao();
+        } catch (e) { Mensagem.erro(e.message); }
+      });
   },
 
   async admin() {
@@ -2293,11 +2616,15 @@ TELAS.configuracoes = async function () {
     '<label>Cor principal<input name="cor" type="color" value="' + esc(marca.cor || '#ffb020') + '"></label>' +
     '<label>Cor escura<input name="cor_escura" type="color" value="' + esc(marca.cor_escura || '#b97a00') + '"></label>' +
     '<div><button class="acao">Salvar marca</button></div></form>' +
-    '<h3>Meus atalhos</h3><p class="explica">Telas que aparecem no topo do menu.</p>' +
+    '<h3>Meus atalhos</h3><p class="explica">Telas da área “Meus ' +
+    'atalhos” no topo. Também dá para editar direto no topo: ' +
+    'adicionar pelo “+ Adicionar…”, remover no ×, arrastar para ' +
+    'reordenar ou arrastar uma tela do menu lateral para lá.</p>' +
     '<form class="grade" id="f-atalhos">' +
     (telas.length ? telas.map((t) => '<label><input type="checkbox" name="atalho" ' +
       'value="' + esc(t) + '" style="width:auto"' +
-      (atalhos.includes(t) ? ' checked' : '') + '> ' + esc(t) + '</label>').join('')
+      (atalhos.includes(t) ? ' checked' : '') + '> ' +
+      esc((Object.fromEntries(MENU))[t] || t) + '</label>').join('')
       : '<p>Faça login ou cole o token Admin para escolher atalhos.</p>') +
     '<div><button class="acao">Salvar atalhos</button></div></form>' +
     '<h3>Notificações</h3><p><button class="secundario" id="marcar-lidas">' +
@@ -2343,14 +2670,119 @@ TELAS.configuracoes = async function () {
       } catch (e) { Mensagem.erro(e.message); } };
   });
 };
-function desenharAtalhos(lista) {
+// ===== Objetos MenuLateral/MenuSuperior (framework-renato/objetos/):
+// submenu por assunto recolhível (Dinka01 + Motos03) e área
+// "Meus atalhos" editável/persistente no topo. A lógica é a mesma
+// dos objetos do framework, copiada para a página única.
+let ATALHOS_ATUAIS = ['dashboard', 'produtos', 'orquestrador', 'inbox'];
+let ATALHOS_ONDE = '';
+function normalizarAtalhos(lista) {
   const rotulos = Object.fromEntries(MENU);
-  const caixa = document.getElementById('atalhos-menu');
+  const saida = [];
+  for (const id of lista || [])
+    if (rotulos[id] && !saida.includes(id)) saida.push(id);
+  return saida.slice(0, 12);
+}
+function desenharAtalhos(lista) {
+  if (lista) ATALHOS_ATUAIS = normalizarAtalhos(lista);
+  const rotulos = Object.fromEntries(MENU);
+  const caixa = document.getElementById('atalhos-topo');
   if (!caixa) return;
-  caixa.innerHTML = (lista || []).filter((id) => rotulos[id]).map((id) =>
-    '<button data-atalho="' + esc(id) + '">★ ' + esc(rotulos[id]) + '</button>').join('');
+  const fora = MENU.map(([id]) => id)
+    .filter((id) => !ATALHOS_ATUAIS.includes(id));
+  caixa.innerHTML = '<div class="meus-atalhos" id="meus-atalhos">' +
+    '<span class="meus-atalhos-titulo">★ Meus atalhos</span>' +
+    ATALHOS_ATUAIS.map((id) =>
+      '<span class="atalho-chip' + (id === TELA_ATIVA ? ' ativo' : '') +
+      '" draggable="true" data-atalho-chip="' + esc(id) + '">' +
+      '<button type="button" class="atalho-abrir" data-atalho="' +
+      esc(id) + '">' + esc(rotulos[id]) + '</button>' +
+      '<button type="button" class="atalho-remover" ' +
+      'data-atalho-remover="' + esc(id) + '" title="Remover atalho" ' +
+      'aria-label="Remover atalho ' + esc(rotulos[id]) +
+      '">×</button></span>').join('') +
+    (fora.length
+      ? '<select class="atalho-adicionar" id="atalho-adicionar" ' +
+        'aria-label="Adicionar atalho"><option value="">+ Adicionar…</option>' +
+        fora.map((id) => '<option value="' + esc(id) + '">' +
+          esc(rotulos[id]) + '</option>').join('') + '</select>'
+      : '') + '</div>';
+  const onde = document.getElementById('atalhos-onde');
+  if (onde) onde.textContent = ATALHOS_ONDE;
   caixa.querySelectorAll('[data-atalho]').forEach((b) => {
     b.onclick = () => abrir(b.dataset.atalho); });
+  caixa.querySelectorAll('[data-atalho-remover]').forEach((b) => {
+    b.onclick = () => persistirAtalhos(
+      ATALHOS_ATUAIS.filter((id) => id !== b.dataset.atalhoRemover)); });
+  const sel = document.getElementById('atalho-adicionar');
+  if (sel) sel.onchange = () => {
+    if (sel.value) persistirAtalhos(ATALHOS_ATUAIS.concat(sel.value));
+  };
+  // Arrastar: chip sobre chip reordena; tela do menu lateral solta
+  // aqui e vira atalho (Dinka01).
+  const zona = document.getElementById('meus-atalhos');
+  zona.addEventListener('dragstart', (ev) => {
+    const chip = ev.target.closest('[data-atalho-chip]');
+    if (chip) ev.dataTransfer.setData('text/plain',
+      'atalho:' + chip.dataset.atalhoChip);
+  });
+  zona.addEventListener('dragover', (ev) => {
+    ev.preventDefault(); zona.classList.add('arrastando');
+  });
+  zona.addEventListener('dragleave', () =>
+    zona.classList.remove('arrastando'));
+  zona.addEventListener('drop', (ev) => {
+    ev.preventDefault(); zona.classList.remove('arrastando');
+    const dado = ev.dataTransfer.getData('text/plain') || '';
+    const alvo = ev.target.closest('[data-atalho-chip]');
+    if (dado.startsWith('atalho:')) {
+      const id = dado.slice(7);
+      const lista = ATALHOS_ATUAIS.filter((x) => x !== id);
+      const pos = alvo ? lista.indexOf(alvo.dataset.atalhoChip) : -1;
+      if (pos < 0) lista.push(id); else lista.splice(pos, 0, id);
+      persistirAtalhos(lista);
+    } else if (dado && !ATALHOS_ATUAIS.includes(dado)) {
+      persistirAtalhos(ATALHOS_ATUAIS.concat(dado));
+    }
+  });
+}
+// Persiste na conta (API por usuário; token Admin = global). Sem
+// login/token (ou demonstração), guarda neste navegador e diz isso
+// — nunca finge que salvou no servidor.
+async function persistirAtalhos(lista) {
+  ATALHOS_ATUAIS = normalizarAtalhos(lista);
+  desenharAtalhos();
+  try {
+    const r = await ObjetoConta.salvarAtalhos(ATALHOS_ATUAIS);
+    ATALHOS_ATUAIS = normalizarAtalhos(r.atalhos);
+    ATALHOS_ONDE = 'atalhos salvos na sua conta';
+    localStorage.removeItem('dinka02_atalhos');
+  } catch (e) {
+    ATALHOS_ONDE = 'atalhos guardados neste navegador ' +
+      '(entre com login/token para salvar na conta)';
+    try {
+      localStorage.setItem('dinka02_atalhos',
+        JSON.stringify(ATALHOS_ATUAIS));
+    } catch (e2) { /* sem armazenamento local */ }
+  }
+  desenharAtalhos();
+}
+async function carregarAtalhos() {
+  try {
+    const a = await ObjetoConta.atalhos();
+    ATALHOS_ONDE = 'atalhos salvos na sua conta';
+    desenharAtalhos(a.atalhos);
+    return;
+  } catch (e) { /* cai para o guardado neste navegador */ }
+  let guardados = null;
+  try {
+    guardados = JSON.parse(
+      localStorage.getItem('dinka02_atalhos') || 'null');
+  } catch (e) { /* */ }
+  ATALHOS_ONDE = guardados
+    ? 'atalhos guardados neste navegador ' +
+      '(entre com login/token para salvar na conta)' : '';
+  desenharAtalhos(guardados || ATALHOS_ATUAIS);
 }
 
 
@@ -2911,7 +3343,7 @@ async function editarProdutoGestao(id) {
   };
 }
 
-// ===== Gestão das outras lojas (Kaiross01, Logzz02, InvistaTop01):
+// ===== Gestão das outras lojas (Kaiross01, Logzz02, Casa Prática, InvistaTop01):
 // mesmo padrão do Motos03 — salvar aqui escreve na origem (Worker +
 // Neon de cada loja), espelho no Dinka02, vitrines intactas.
 const ObjetoGestaoOutras = {
@@ -2941,7 +3373,9 @@ const ObjetoGestaoOutras = {
     { method: 'POST', body: JSON.stringify(corpo) }),
 };
 const LOJAS_GESTAO = [['motos03', 'Motos03'], ['kaiross01', 'Kaiross01'],
-  ['logzz02', 'Logzz02'], ['invistatop01', 'InvistaTop01 (imóveis)']];
+  ['logzz02', 'Logzz02 (plataforma interna)'],
+  ['casapratica01', 'Casa Prática'],
+  ['invistatop01', 'InvistaTop01 (imóveis)']];
 function seletorLojaGestao(atual) {
   return '<p><label>Loja <select id="gl-loja">' + LOJAS_GESTAO.map(
     ([v, rotulo]) => '<option value="' + v + '"' +
@@ -2962,6 +3396,9 @@ const MODELO_NOVO_GESTAO = {
   logzz02: { nome: '', descricao: '', preco: 0, preco_promocional: null,
     estoque: 0, categoria: '', imagem_url: '', ativo: true,
     comissao_percentual: null },
+  casapratica01: { nome: '', categoria: '', preco: 0,
+    link_checkout: '', condicao: 'frete grátis, paga na entrega',
+    estoque: null, ativo: true },
   invistatop01: { title: '', location: '', type: 'residential',
     description: '', image_url: '', total_value: 0, token_price: 0,
     total_tokens: 1, tokens_sold: 0, yield_annual: 0, appreciation: 0,
@@ -2995,11 +3432,18 @@ async function renderGestaoOutraLoja(loja) {
     '(banco da loja); a vitrine continua vendendo e o Admin antigo ' +
     'segue no ar.') +
     seletorLojaGestao(loja) +
-    (meta.token_configurado ? '' :
-      '<p class="explica">Token Admin desta loja ainda não chegou ' +
-      'ao Dinka02 (secret ' + esc(meta.secret) + '): publicar o ' +
-      'Dinka02 grava por dentro a partir da configurar do Neon ' +
-      'dela. Até lá, sincronizar/salvar mostra essa falta exata.</p>') +
+    (meta.token_configurado ? '' : meta.leitura_publica
+      ? '<p class="explica">Leitura dos produtos sem token: ' +
+        'catálogo público do site quando ele estiver no ar; ' +
+        'enquanto não, os produtos verificados que a loja vende ' +
+        '(marcados reserva_verificada no espelho). Salvar na ' +
+        'origem espera o Admin do site casapratica01 e o secret ' +
+        esc(meta.secret) + ' gravado na publicação; até lá, ' +
+        'gerencie os produtos na origem interna (Logzz02).</p>'
+      : '<p class="explica">Token Admin desta loja ainda não chegou ' +
+        'ao Dinka02 (secret ' + esc(meta.secret) + '): publicar o ' +
+        'Dinka02 grava por dentro a partir da configurar do Neon ' +
+        'dela. Até lá, sincronizar/salvar mostra essa falta exata.</p>') +
     '<p>Espelho no Dinka02: <strong>' + resumo.total_tabelas +
     ' tabelas, ' + resumo.total_registros + ' registros</strong>. ' +
     '<button id="glo-sincronizar">Sincronizar tudo da origem</button> ' +
@@ -4469,19 +4913,100 @@ const MENU = [['dashboard','Dashboard'],['lojas','Lojas'],['marketplaces','Marke
   ['blog','Blog e Vídeos'],['seo','SEO'],['indicacoes','Indicações'],
   ['concorrentes','Concorrentes'],['prospeccao','Prospecção'],['lembretes','Lembretes'],
   ['tarefas_crm','Tarefas CRM'],['crm','CRM'],['erp','ERP'],['relatorio','Relatório semanal'],['financeiro','Financeiro'],['importacoes','Importações'],['assistente','Assistente IA'],['auditoria','Auditoria'],['backup','Backup'],['orquestrador','Orquestrador de Publicações'],['calendario','Calendário e Métricas'],
-  ['canais','Canais e Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
+  ['canais','Canais'],['contencao','Contenção'],['inbox','Inbox'],['manual','Vendas e Compras (manual)'],
   ['configuracoes','Marca, Usuários e Atalhos'],['admin','Admin Configurações']];
-const menu = document.getElementById('menu');
-menu.innerHTML = '<div id="atalhos-menu"></div>' +
-  MENU.map(([id, rot]) => (id === 'impostos'
-      ? '<div class="menu-grupo">Motos03</div>'
-      : id === 'crm' ? '<div class="menu-grupo">Operação</div>' : '') +
-    '<button data-tela="' + id + '">' + rot + '</button>').join('');
+// Submenu por assunto (objeto MenuLateral): assuntos do Dinka01
+// (Principal, Comércio, Relacionamento, Canais & Operações, Gestão,
+// Sistema) com as telas Motos03 no assunto delas.
+const MENU_GRUPOS = [
+  ['Principal', ['dashboard']],
+  ['Lojas e Marketplaces', ['lojas', 'marketplaces', 'produtos', 'gestao']],
+  ['Motos03', ['impostos', 'custos', 'cupons', 'blog', 'seo',
+    'indicacoes', 'concorrentes', 'prospeccao', 'lembretes',
+    'tarefas_crm']],
+  ['Operação', ['crm', 'erp', 'relatorio', 'financeiro',
+    'importacoes', 'manual']],
+  ['Publicações e Atendimento', ['orquestrador', 'calendario',
+    'canais', 'contencao', 'inbox']],
+  ['Sistema', ['assistente', 'auditoria', 'backup', 'configuracoes',
+    'admin']],
+];
+let TELA_ATIVA = 'dashboard';
+let MENU_ABERTOS = null;
+try {
+  MENU_ABERTOS = JSON.parse(
+    localStorage.getItem('dinka02_menu_abertos') || 'null');
+} catch (e) { MENU_ABERTOS = null; }
+function grupoDaTela(id) {
+  const g = MENU_GRUPOS.find(([, telas]) => telas.includes(id));
+  return g ? g[0] : '';
+}
+function desenharMenu() {
+  const rotulos = Object.fromEntries(MENU);
+  const busca = (document.getElementById('menu-busca').value || '')
+    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const semAcento = (t) => String(t).toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!Array.isArray(MENU_ABERTOS))
+    MENU_ABERTOS = [grupoDaTela(TELA_ATIVA) || 'Principal'];
+  const abertos = busca
+    ? MENU_GRUPOS.map(([g]) => g) : MENU_ABERTOS;
+  const grupos = MENU_GRUPOS.map(([grupo, telas]) => [grupo,
+    telas.filter((id) => !busca ||
+      semAcento(rotulos[id]).includes(busca) ||
+      semAcento(grupo).includes(busca))])
+    .filter(([, telas]) => telas.length);
+  document.getElementById('menu-grupos').innerHTML = grupos.length
+    ? grupos.map(([grupo, telas]) =>
+      '<div class="menu-grupo-bloco' +
+      (abertos.includes(grupo) ? ' aberto' : '') +
+      (telas.includes(TELA_ATIVA) ? ' com-ativa' : '') + '">' +
+      '<button type="button" class="menu-grupo-titulo" ' +
+      'data-menu-grupo="' + esc(grupo) + '" aria-expanded="' +
+      abertos.includes(grupo) + '"><span>' + esc(grupo) + '</span>' +
+      '<span class="menu-chevron" aria-hidden="true">▾</span></button>' +
+      '<div class="menu-itens">' + telas.map((id) =>
+        '<button type="button" class="menu-item' +
+        (id === TELA_ATIVA ? ' ativo' : '') + '" data-menu-tela="' +
+        esc(id) + '" draggable="true" title="Arraste para ' +
+        'Meus atalhos">' + esc(rotulos[id]) + '</button>').join('') +
+      '</div></div>').join('')
+    : '<p class="menu-vazio">Nenhuma tela com esse nome.</p>';
+  const caixa = document.getElementById('menu-grupos');
+  caixa.querySelectorAll('[data-menu-grupo]').forEach((b) => {
+    b.onclick = () => {
+      const grupo = b.dataset.menuGrupo;
+      MENU_ABERTOS = MENU_ABERTOS.includes(grupo)
+        ? MENU_ABERTOS.filter((g) => g !== grupo)
+        : MENU_ABERTOS.concat(grupo);
+      try {
+        localStorage.setItem('dinka02_menu_abertos',
+          JSON.stringify(MENU_ABERTOS));
+      } catch (e) { /* */ }
+      desenharMenu();
+    };
+  });
+  caixa.querySelectorAll('[data-menu-tela]').forEach((b) => {
+    b.onclick = () => abrir(b.dataset.menuTela);
+    b.addEventListener('dragstart', (ev) =>
+      ev.dataTransfer.setData('text/plain', b.dataset.menuTela));
+  });
+  const caminho = document.getElementById('caminho-tela');
+  if (caminho) caminho.innerHTML = esc(grupoDaTela(TELA_ATIVA)) +
+    ' › <strong>' + esc(rotulos[TELA_ATIVA] || TELA_ATIVA) + '</strong>';
+}
+document.getElementById('menu-busca').addEventListener('input',
+  desenharMenu);
 async function abrir(id) {
-  menu.querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === id));
+  TELA_ATIVA = id;
+  const grupo = grupoDaTela(id);
+  if (grupo && Array.isArray(MENU_ABERTOS) &&
+      !MENU_ABERTOS.includes(grupo)) MENU_ABERTOS.push(grupo);
+  desenharMenu();
+  desenharAtalhos();
   try { await TELAS[id](); } catch (e) { Mensagem.erro(e.message); }
 }
-menu.querySelectorAll('button').forEach((b) => b.onclick = () => abrir(b.dataset.tela));
+desenharMenu();
 fetch('/api/versao').then((r) => r.json()).then((d) => {
   if (d.versao) document.getElementById('selo-versao').textContent = 'v' + d.versao;
 }).catch(() => { MODO_DEMO = true; document.getElementById('selo-modo').hidden = false; });
@@ -4510,8 +5035,7 @@ document.getElementById('acesso-direto').onclick = async () => {
 };
 aplicarMarca(); atualizarCabecalhoConta();
 garantirAcessoDireto().then(() => { atualizarModo(); atualizarCabecalhoConta(); });
-ObjetoConta.atalhos().then((a) => desenharAtalhos(a.atalhos))
-  .catch(() => desenharAtalhos(['dashboard', 'produtos', 'orquestrador', 'inbox']));
+carregarAtalhos();
 abrir(location.pathname.startsWith('/admin') ? 'admin' : 'dashboard');
 </script>
 <script>

@@ -17,9 +17,12 @@ copiar código nem marca de ninguém:
 - **Contenção integrada**: canal principal/reserva, conta nova aquece
   sem link de venda, preço da publicação = preço do checkout, promessa
   proibida barrada, bloqueio registrado com causa e lição.
-- **As lojas dele no centro** (Motos03, Kaiross01, Logzz02,
-  InvistaTop01): promover produtos das próprias lojas; fontes
-  (Logzz, fornecedores, marketplaces) substituíveis.
+- **As 13 lojas dele no centro** (inventário 29/12/2026: 7
+  departamentos ainda juntos no Motos03, 4 sites Wix, Kaiross01 como
+  provável fornecedor/API e Casa Prática com site próprio
+  casapratica01 vendendo produtos da plataforma interna Logzz02;
+  Motos03/Logzz02/InvistaTop01 são os sistemas relacionados):
+  promover produtos das próprias lojas; fontes substituíveis.
 
 ## Telas
 
@@ -35,7 +38,7 @@ definir) ·
 **Backup** (v0.9.0, padrão Motos03: todas as tabelas de dados menos
 configurar/credenciais, restaurar por id sem apagar, diagnose de
 contagens, aviso de 7 dias, baixar código .zip do GitHub) ·
-Canais e Contenção (Casa Prática, marketplaces, 4 sites tipo Wix) ·
+Canais e Contenção (Casa Prática com site casapratica01, marketplaces, 4 sites tipo Wix) ·
 Admin Configurações A–F (uma chave por vez, "Onde pegar", valor nunca
 exibido). Erro fica fixo e copiável; sucesso some em 6 segundos.
 

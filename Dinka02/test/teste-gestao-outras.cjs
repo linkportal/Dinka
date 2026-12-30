@@ -181,8 +181,11 @@ const req = (metodo, caminho, corpo, token) => new Request(
 
   r = await api.tratar(req('GET', '/api/dinka02/gestao-outras/lojas'), env);
   const lojas = (await r.json()).lojas;
-  ok('lojas lista 3 com token configurado (sem valor)',
-    lojas.length === 3 && lojas.every((l) => l.token_configurado) &&
+  ok('lojas lista 4 (Casa Prática leitura pública sem token)',
+    lojas.length === 4 &&
+    lojas.filter((l) => l.loja !== 'casapratica01')
+      .every((l) => l.token_configurado) &&
+    lojas.find((l) => l.loja === 'casapratica01').leitura_publica &&
     !JSON.stringify(lojas).includes('tok-'));
 
   // Kaiross: sincronizar + produto/categoria/pedido CRUD na origem.

@@ -255,7 +255,10 @@ function criarProdutosDia(deps) {
           count(*) filter (where estado='vinculado')::int as vinculados,
           count(*) filter (where estado='a_criar')::int as a_criar
         from canais`),
-      seguro('select count(*)::int as total from lojas'),
+      seguro(`select (case when count(*) filter
+            (where dados ? 'inventario13') > 0
+            then count(*) filter (where dados ? 'inventario13')
+            else count(*) end)::int as total from lojas`),
     ]);
     const alertas = alertasDe(produtos, limite);
     const porFonte = {};

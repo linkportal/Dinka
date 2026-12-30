@@ -11,7 +11,7 @@
 
 const CONFIG = {
   servico: 'dinka02',
-  versao: '1.3.0',
+  versao: '1.6.0',
   tabelas: ['lojas', 'canais', 'produtos', 'publicacoes',
     'publicacao_canais', 'clientes', 'interacoes', 'pedidos', 'contas',
     'estoque', 'contencao_registros', 'sincronizacoes', 'categorias', 'compras', 'publicacao_metricas',
@@ -67,7 +67,10 @@ function criarDinka02(deps) {
         exigirAdmin(req, env);
         const linhas = await sql(env, `
           select
-            (select count(*) from lojas) as lojas,
+            (select case when count(*) filter
+               (where dados ? 'inventario13') > 0
+               then count(*) filter (where dados ? 'inventario13')
+               else count(*) end from lojas) as lojas,
             (select count(*) from canais) as canais,
             (select count(*) from canais where estado = 'vinculado') as canais_vinculados,
             (select count(*) from produtos where ativo) as produtos_ativos,
@@ -240,7 +243,8 @@ function criarDinka02(deps) {
 
 
       // Sincronizar produtos E categorias de todas as lojas
-      // (Motos03, Kaiross01, Logzz02, InvistaTop01), idempotente.
+      // (Motos03, Kaiross01, Logzz02, Casa Prática, InvistaTop01),
+      // idempotente.
       if (caminho === '/api/dinka02/sincronizar' && req.method === 'POST') {
         exigirAdmin(req, env);
         const resumo = await deps.catalogo.sincronizarCatalogo({
