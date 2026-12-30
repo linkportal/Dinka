@@ -37,16 +37,15 @@
 // Bindings: API_KAIROSS01 e API_INVISTATOP01 já existem no
 // publicar.cjs; API_LOGZZ02 (service logzz02) entra junto — fetch
 // entre workers.dev da mesma conta dá 404, binding resolve.
-// Casa Prática (loja 13, site casapratica01 novo): leitura dos
-// produtos pelo catálogo público do site quando ele estiver no ar;
-// enquanto não, espelho com os produtos verificados que ela vende
-// (Aspirador R$139,99, Progressiva R$150, origem interna Logzz02,
-// marcados reserva_verificada). Escrita na origem só quando o site
-// tiver Admin e o secret CASAPRATICA_ADMIN_TOKEN for gravado na
-// publicação; até lá salvar mostra essa falta exata e a gestão dos
-// produtos segue na origem interna (Gestão Logzz02). Binding
-// API_CASAPRATICA01 entra na publicação quando o Worker
-// casapratica01 existir na conta.
+// Casa Prática (loja 13, site casapratica01 0.1.0 no ar desde
+// 29/12/2026): leitura dos produtos pelo catálogo público real do
+// site (/api/dados/produtos, via binding API_CASAPRATICA01); a
+// reserva verificada (Aspirador R$139,99, Progressiva R$150) só
+// entra se o site não responder. Escrita na origem com o secret
+// CASAPRATICA_ADMIN_TOKEN (letra A da configurar do Neon
+// casapratica01, banco casapratica01), traduzindo os campos da
+// gestão p/ o schema real dela (slug/descricao/frete_gratis/
+// pagamento/checkout_url/ordem) em dadosParaOrigemCasaPratica.
 'use strict';
 
 const LOJAS = {
@@ -75,10 +74,10 @@ const LOJAS = {
       'categoria é o campo "categoria" de cada produto.',
   },
   casapratica01: {
-    nome: 'Casa Prática', versaoOrigem: 'site novo (casapratica01)',
+    nome: 'Casa Prática', versaoOrigem: '0.1.0 (casapratica01)',
     base: 'https://casapratica01.linkportal.workers.dev',
     binding: 'API_CASAPRATICA01', secret: 'CASAPRATICA_ADMIN_TOKEN',
-    neonProjeto: 'casapratica01', neonBanco: 'neondb',
+    neonProjeto: 'casapratica01', neonBanco: 'casapratica01',
     tipo: 'casapratica', leituraPublica: true,
     tabelas: ['produtos'],
     principal: 'produtos', rotuloPrincipal: 'Produtos',
@@ -141,6 +140,86 @@ function slug(texto) {
   return String(texto || '').normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+
+// Casa Prática: linha do site (schema real slug/nome/descricao/
+// preco/frete_gratis/pagamento/checkout_url/ativo/ordem) no formato
+// do espelho/gestão, preservando os campos da origem p/ editar e
+// salvar de volta sem perder nada; link_checkout/condicao são os
+// nomes que o resto do Dinka02 usa.
+function normalizarProdutoCasaPratica(p, reservaVerificada) {
+  const centavos = p.price_cents != null ? Number(p.price_cents)
+    : (p.preco_centavos != null ? Number(p.preco_centavos) : null);
+  const preco = centavos != null && Number.isFinite(centavos)
+    ? centavos / 100
+    : (p.preco != null ? Number(p.preco)
+      : (p.price != null ? Number(p.price) : null));
+  const checkout = String(p.checkout_url || p.link_checkout ||
+    p.link || '');
+  const freteGratis = p.frete_gratis != null ? Boolean(p.frete_gratis)
+    : (/frete grátis/i.test(String(p.condicao || '')) || null);
+  const pagamento = String(p.pagamento ||
+    (/na entrega/i.test(String(p.condicao || '')) ? 'na entrega' : ''));
+  const condicao = String(p.condicao || [freteGratis ? 'frete grátis' : '',
+    pagamento ? 'paga ' + pagamento : ''].filter(Boolean).join(', '));
+  return {
+    id: p.id != null ? p.id : (p.origem_id || slug(p.nome || p.name)),
+    slug: String(p.slug || slug(p.nome || p.name || '')),
+    nome: String(p.nome || p.name || p.titulo || p.title || ''),
+    descricao: String(p.descricao || p.description || ''),
+    categoria: String(p.categoria || p.category || ''),
+    preco: Number.isFinite(preco) ? preco : null,
+    preco_original: p.preco_original != null
+      ? Number(p.preco_original) : null,
+    comissao: p.comissao != null ? Number(p.comissao) : null,
+    frete_gratis: freteGratis,
+    pagamento,
+    checkout_url: checkout,
+    link_checkout: checkout,
+    condicao,
+    estoque: p.estoque != null ? Number(p.estoque)
+      : (p.stock != null ? Number(p.stock) : null),
+    ativo: p.ativo !== false && p.active !== false &&
+      p.status !== 'inactive',
+    ordem: p.ordem != null ? Number(p.ordem) : 0,
+    dados: Object.assign({}, p.dados || {}, {
+      origem_interna: 'Logzz02',
+      site: 'https://casapratica01.linkportal.workers.dev/',
+      reserva_verificada: Boolean(reservaVerificada) }),
+  };
+}
+// Gestão -> origem Casa Prática: só as colunas reais da tabela
+// produtos dela. Campo da gestão sem coluna (categoria, estoque,
+// comissao, link_checkout, condicao, dados...) é traduzido ou
+// descartado aqui — nunca vai cru p/ a API genérica, que o
+// descartaria em silêncio (checkout_url é NOT NULL lá).
+function dadosParaOrigemCasaPratica(dados) {
+  const d = dados || {};
+  const nome = String(d.nome || d.name || d.titulo || d.title || '');
+  const saida = {};
+  const slugProduto = String(d.slug || slug(nome) || '');
+  if (slugProduto) saida.slug = slugProduto;
+  if (nome) saida.nome = nome;
+  if (d.descricao != null || d.description != null)
+    saida.descricao = String(d.descricao || d.description || '');
+  const preco = d.preco != null ? Number(d.preco)
+    : (d.price != null ? Number(d.price)
+      : (d.price_cents != null ? Number(d.price_cents) / 100 : null));
+  if (preco != null && Number.isFinite(preco)) saida.preco = preco;
+  if (d.frete_gratis != null) saida.frete_gratis = Boolean(d.frete_gratis);
+  else if (d.condicao != null)
+    saida.frete_gratis = /frete grátis/i.test(String(d.condicao));
+  if (d.pagamento != null) saida.pagamento = String(d.pagamento);
+  else if (/na entrega/i.test(String(d.condicao || '')))
+    saida.pagamento = 'na entrega';
+  const checkout = d.checkout_url || d.link_checkout || d.link;
+  if (checkout != null) saida.checkout_url = String(checkout);
+  if (d.ativo != null || d.active != null)
+    saida.ativo = d.ativo !== false && d.active !== false;
+  if (d.ordem != null && Number.isFinite(Number(d.ordem)))
+    saida.ordem = Math.trunc(Number(d.ordem));
+  return saida;
 }
 
 function criarGestaoOutrasLojas(deps) {
@@ -229,36 +308,6 @@ function criarGestaoOutrasLojas(deps) {
     return preparadas.length;
   }
   // Lê uma tabela inteira da origem (sem gravar nada lá).
-  // Linha de produto da Casa Prática no formato do espelho/gestão,
-  // venha do site (nome/name, preco/price) ou da reserva verificada.
-  function normalizarProdutoCasa(p, reservaVerificada) {
-    const centavos = p.price_cents != null ? Number(p.price_cents)
-      : (p.preco_centavos != null ? Number(p.preco_centavos) : null);
-    const preco = centavos != null && Number.isFinite(centavos)
-      ? centavos / 100
-      : (p.preco != null ? Number(p.preco)
-        : (p.price != null ? Number(p.price) : null));
-    return {
-      id: p.id != null ? p.id : (p.origem_id || slug(p.nome || p.name)),
-      nome: String(p.nome || p.name || p.titulo || p.title || ''),
-      categoria: String(p.categoria || p.category || ''),
-      preco: Number.isFinite(preco) ? preco : null,
-      preco_original: p.preco_original != null
-        ? Number(p.preco_original) : null,
-      comissao: p.comissao != null ? Number(p.comissao) : null,
-      link_checkout: String(p.link_checkout || p.checkout_url ||
-        p.link || ''),
-      condicao: String(p.condicao || ''),
-      estoque: p.estoque != null ? Number(p.estoque)
-        : (p.stock != null ? Number(p.stock) : null),
-      ativo: p.ativo !== false && p.active !== false &&
-        p.status !== 'inactive',
-      dados: Object.assign({}, p.dados || {}, {
-        origem_interna: 'Logzz02',
-        site: 'https://casapratica01.linkportal.workers.dev/',
-        reserva_verificada: Boolean(reservaVerificada) }),
-    };
-  }
   async function lerProdutosCasaPratica(env) {
     let erroSite = '';
     for (const rota of ['/api/dados/produtos?limite=5000',
@@ -268,14 +317,14 @@ function criarGestaoOutrasLojas(deps) {
         const lista = Array.isArray(r) ? r
           : (r.produtos || r.dados || r.items || []);
         if (Array.isArray(lista) && lista.length)
-          return lista.map((p) => normalizarProdutoCasa(p, false));
+          return lista.map((p) => normalizarProdutoCasaPratica(p, false));
         erroSite = rota + ' devolveu lista vazia';
       } catch (e) { erroSite = e.message; }
     }
     const reserva = produtosVerificadosCasa
       .filter((p) => p.ativo !== false && p.preco != null &&
         p.link_checkout)
-      .map((p) => normalizarProdutoCasa(p, true));
+      .map((p) => normalizarProdutoCasaPratica(p, true));
     if (reserva.length) return reserva;
     throw erro(502, 'Casa Prática: site casapratica01 ainda sem ' +
       'catálogo legível (' + erroSite + ') e sem produtos ' +
@@ -334,10 +383,13 @@ function criarGestaoOutrasLojas(deps) {
     if ((corpo.acao === 'update' || corpo.acao === 'delete') &&
         !(corpo.match && Object.keys(corpo.match).length))
       throw erro(400, 'update/delete exigem match (ex.: {id: ...}).');
+    const dadosOrigem = (nome === 'casapratica01' &&
+        tabela === 'produtos' && corpo.acao !== 'delete')
+      ? dadosParaOrigemCasaPratica(corpo.dados || {})
+      : limparSensivel(corpo.dados || {});
     const r = await chamarOrigem(env, nome, 'POST',
       '/api/dados/' + tabela,
-      { acao: corpo.acao, dados: limparSensivel(corpo.dados || {}),
-        match: corpo.match });
+      { acao: corpo.acao, dados: dadosOrigem, match: corpo.match });
     await sincronizarTabela(env, nome, tabela);
     return limparSensivel(r);
   }
@@ -462,7 +514,9 @@ function criarGestaoOutrasLojas(deps) {
         if (!linha) throw erro(404, 'Registro não encontrado na ' +
           'origem (' + loja.nome + '): ' + id);
         return json(200, { ok: true, loja: nome,
-          registro: limparSensivel(linha) });
+          registro: loja.tipo === 'casapratica'
+            ? normalizarProdutoCasaPratica(linha, false)
+            : limparSensivel(linha) });
       }
       if (resto === '/produto' && req.method === 'POST')
         return json(200, Object.assign({ ok: true, loja: nome },
@@ -534,5 +588,6 @@ function criarGestaoOutrasLojas(deps) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { criarGestaoOutrasLojas, LOJAS, limparSensivel,
-    origemId, slug, SQL_ESPELHO };
+    origemId, slug, SQL_ESPELHO, normalizarProdutoCasaPratica,
+    dadosParaOrigemCasaPratica };
 }

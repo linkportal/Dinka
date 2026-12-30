@@ -7,7 +7,8 @@ const assert = require('assert');
 const { criarInventarioLojas, INVENTARIO13, SITE_CASA_PRATICA } =
   require('../api/inventario-lojas.cjs');
 const catalogo = require('../api/catalogo.cjs');
-const { criarGestaoOutrasLojas } =
+const { criarGestaoOutrasLojas, normalizarProdutoCasaPratica,
+  dadosParaOrigemCasaPratica, LOJAS } =
   require('../api/gestao-outras-lojas.cjs');
 const sinc = require('../api/sincronizar.cjs');
 
@@ -245,6 +246,37 @@ const sinc = require('../api/sincronizar.cjs');
   assert.strictEqual(r.status, 422);
   d = await r.json();
   assert(d.erro.includes('CASAPRATICA_ADMIN_TOKEN'), d.erro);
+
+  // Site real 0.1.0: schema slug/descricao/frete_gratis/pagamento/
+  // checkout_url/ordem preservado no espelho e traduzido na volta.
+  assert.strictEqual(LOJAS.casapratica01.neonBanco, 'casapratica01');
+  const real = normalizarProdutoCasaPratica({ id: 1,
+    slug: 'aspirador-de-po-portatil', nome: 'Aspirador de Pó Portátil',
+    descricao: 'd', preco: '139.99', frete_gratis: true,
+    pagamento: 'na entrega', checkout_url: 'https://x/pay',
+    ativo: true, ordem: 1 }, false);
+  assert.strictEqual(real.preco, 139.99);
+  assert.strictEqual(real.link_checkout, 'https://x/pay');
+  assert.strictEqual(real.condicao, 'frete grátis, paga na entrega');
+  assert.strictEqual(real.dados.reserva_verificada, false);
+  assert.deepStrictEqual(dadosParaOrigemCasaPratica({
+    nome: 'Novo Produto', categoria: 'casa', preco: 10,
+    link_checkout: 'https://x/pay', condicao: 'frete grátis, ' +
+      'paga na entrega', estoque: 5, comissao: 1, ativo: false,
+    dados: { reserva_verificada: true } }),
+    { slug: 'novo-produto', nome: 'Novo Produto', preco: 10,
+      frete_gratis: true, pagamento: 'na entrega',
+      checkout_url: 'https://x/pay', ativo: false });
+  const doSiteReal = catalogo.mapearProdutoCasaPratica({ id: 2,
+    slug: 'progressiva-vegetal-creme', nome: 'Progressiva Vegetal Creme',
+    preco: '150.00', frete_gratis: true, pagamento: 'na entrega',
+    checkout_url: 'https://x/pay2', ativo: true }, false);
+  assert.strictEqual(doSiteReal.origem_id, 'progressiva-vegetal-creme');
+  assert.strictEqual(doSiteReal.condicao,
+    'frete grátis, paga na entrega');
+  assert.strictEqual(doSiteReal.dados.reserva_verificada, false);
+  assert.strictEqual(reserva[0].origem_id, 'aspirador-de-po-portatil',
+    'reserva cai na mesma linha do produto real (slug)');
 
   console.log('teste-inventario-lojas OK');
 })().catch((e) => { console.error(e); process.exit(1); });

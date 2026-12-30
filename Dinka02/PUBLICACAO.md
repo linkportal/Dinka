@@ -393,3 +393,31 @@ existir (publicar.cjs confere e avisa). Catálogo unificado com fonte
 novo `teste-inventario-lojas.cjs` + suíte completa verde. Worker
 1.6.0 publicado preservando secrets/bindings; registro rodado 2x ao
 vivo sem duplicar (16 linhas em lojas = 13 + 3 relacionados).
+
+## 1.6.1 — Casa Prática vinculada de verdade (29/12/2026)
+Site casapratica01 0.1.0 no ar (Neon próprio `casapratica01`,
+`jolly-river-13455558`, banco `casapratica01`, configurar A–F 6/6;
+`/api/dados/produtos` público com Aspirador R$139,99 e Progressiva
+R$150,00). Republicado o Dinka02 1.6.1 com binding
+`API_CASAPRATICA01` e secret `CASAPRATICA_ADMIN_TOKEN` lido por
+dentro da configurar dela (banco corrigido de `neondb` p/
+`casapratica01` no publicar/gestão; nenhum valor em chat/log).
+Registro do inventário rodado 1x na publicação: canal "Casa
+Prática — Site" (id 26) virou `vinculado` (site HTTP 200 via
+binding), Facebook Casa Prática segue `em_recurso` intocado.
+Gestão das Lojas → Casa Prática sincronizada da origem real
+(2 produtos, sem `reserva_verificada`; espelho preserva
+slug/descricao/frete_gratis/pagamento/checkout_url/ordem) e
+salvar na origem traduz os campos da gestão p/ o schema real
+(`dadosParaOrigemCasaPratica`; tela: modelo novo, duplicar com
+slug `-copia`, massa ativar/desativar em `ativo`, estoque em massa
+recusado com motivo). Catálogo unificado sincronizado da origem
+real (fonte `casapratica01` 2 produtos reais; reserva antiga sai
+na sincronização, origem_id = slug; total segue 111 produtos).
+Teste ao vivo na publicação sem resíduo: produto de teste inativo
+criado (id 3), editado, lido e apagado na origem; depois 2
+produtos na Gestão e na vitrine pública. Suíte completa verde
+(20 arquivos de teste). Republicar: `node
+ferramentas/gerar-worker.cjs && node ferramentas/publicar.cjs`
+(a verificação confere binding/token, canal vinculado, Facebook
+em_recurso, origem real e escrita sem resíduo).

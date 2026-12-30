@@ -3396,9 +3396,9 @@ const MODELO_NOVO_GESTAO = {
   logzz02: { nome: '', descricao: '', preco: 0, preco_promocional: null,
     estoque: 0, categoria: '', imagem_url: '', ativo: true,
     comissao_percentual: null },
-  casapratica01: { nome: '', categoria: '', preco: 0,
-    link_checkout: '', condicao: 'frete grátis, paga na entrega',
-    estoque: null, ativo: true },
+  casapratica01: { slug: '', nome: '', descricao: '', preco: 0,
+    frete_gratis: true, pagamento: 'na entrega', checkout_url: '',
+    ativo: true, ordem: 0 },
   invistatop01: { title: '', location: '', type: 'residential',
     description: '', image_url: '', total_value: 0, token_price: 0,
     total_tokens: 1, tokens_sold: 0, yield_annual: 0, appreciation: 0,
@@ -3433,13 +3433,11 @@ async function renderGestaoOutraLoja(loja) {
     'segue no ar.') +
     seletorLojaGestao(loja) +
     (meta.token_configurado ? '' : meta.leitura_publica
-      ? '<p class="explica">Leitura dos produtos sem token: ' +
-        'catálogo público do site quando ele estiver no ar; ' +
-        'enquanto não, os produtos verificados que a loja vende ' +
-        '(marcados reserva_verificada no espelho). Salvar na ' +
-        'origem espera o Admin do site casapratica01 e o secret ' +
-        esc(meta.secret) + ' gravado na publicação; até lá, ' +
-        'gerencie os produtos na origem interna (Logzz02).</p>'
+      ? '<p class="explica">Leitura dos produtos do catálogo ' +
+        'público real do site casapratica01 (a reserva verificada ' +
+        'só entra se o site não responder). Salvar na origem ' +
+        'espera o secret ' + esc(meta.secret) + ' gravado na ' +
+        'publicação do Dinka02.</p>'
       : '<p class="explica">Token Admin desta loja ainda não chegou ' +
         'ao Dinka02 (secret ' + esc(meta.secret) + '): publicar o ' +
         'Dinka02 grava por dentro a partir da configurar do Neon ' +
@@ -3625,6 +3623,10 @@ async function renderGestaoOutraLoja(loja) {
           if (loja === 'logzz02') {
             copia.nome = String(copia.nome) + ' (cópia)';
             copia.ativo = false;
+          } else if (loja === 'casapratica01') {
+            copia.nome = String(copia.nome) + ' (cópia)';
+            copia.slug = String(copia.slug || '') + '-copia';
+            copia.ativo = false;
           } else if (loja === 'invistatop01') {
             copia.title = String(copia.title) + ' (cópia)';
             copia.status = 'inactive'; copia.tokens_sold = 0;
@@ -3690,6 +3692,12 @@ async function renderGestaoOutraLoja(loja) {
         'tokens vendidos nascem da compra. Use preço ou ativar/desativar.');
       return;
     }
+    if (loja === 'casapratica01' && acao.startsWith('estoque')) {
+      Mensagem.erro('Casa Prática não tem estoque na origem ' +
+        '(paga na entrega, sem estoque próprio). Use preço ou ' +
+        'ativar/desativar.');
+      return;
+    }
     if (!['ativar', 'desativar'].includes(acao) &&
         !Number.isFinite(valor)) {
       Mensagem.erro('Informe o valor da edição em massa.');
@@ -3723,7 +3731,8 @@ async function renderGestaoOutraLoja(loja) {
         }
         if (acao === 'ativar' || acao === 'desativar') {
           const ligar = acao === 'ativar';
-          if (loja === 'logzz02') dados.ativo = ligar;
+          if (loja === 'logzz02' || loja === 'casapratica01')
+            dados.ativo = ligar;
           else if (loja === 'invistatop01')
             dados.status = ligar ? 'active' : 'inactive';
           else dados.active = ligar;

@@ -93,9 +93,9 @@ const OUTRAS_LOJAS = [
   { secret: 'KAIROSS_ADMIN_TOKEN', neonProjeto: 'kaiross', neonBanco: 'kaiross' },
   { secret: 'LOGZZ_ADMIN_TOKEN', neonProjeto: 'Logzz', neonBanco: 'neondb' },
   { secret: 'INVISTATOP_ADMIN_TOKEN', neonProjeto: 'invista-top', neonBanco: 'neondb' },
-  // Casa Prática: só grava se o projeto Neon casapratica01 já
-  // existir com configurar; sem ele, leitura pública/reserva vale.
-  { secret: 'CASAPRATICA_ADMIN_TOKEN', neonProjeto: 'casapratica01', neonBanco: 'neondb' },
+  // Casa Prática (site 0.1.0 no ar): token da configurar do Neon
+  // casapratica01 (banco casapratica01), lido por dentro.
+  { secret: 'CASAPRATICA_ADMIN_TOKEN', neonProjeto: 'casapratica01', neonBanco: 'casapratica01' },
 ];
 async function tokenOutraLoja(loja) {
   try {
@@ -415,10 +415,104 @@ async function principal() {
     throw new Error('Gestão não leu produtos da Casa Prática');
   r = await chamar('GET',
     '/api/dinka02/gestao-outras/casapratica01/tabela/produtos');
+  const produtosCasa = r.dados.registros || [];
   console.log('produtos Casa Prática na Gestão: ' +
-    (r.dados.registros || []).map((p) => p.nome + '=R$' + p.preco +
+    produtosCasa.map((p) => p.nome + '=R$' + p.preco +
       (p.dados && p.dados.reserva_verificada ? ' (reserva)' : ''))
       .join(' | '));
+  // Site no ar: Gestão lê a origem real (binding), não a reserva.
+  if (produtosCasa.length !== 2 ||
+      produtosCasa.some((p) => p.dados &&
+        p.dados.reserva_verificada) ||
+      !produtosCasa.some((p) => /Aspirador/.test(p.nome) &&
+        Number(p.preco) === 139.99) ||
+      !produtosCasa.some((p) => /Progressiva/.test(p.nome) &&
+        Number(p.preco) === 150))
+    throw new Error('Gestão Casa Prática não leu a origem real: ' +
+      JSON.stringify(produtosCasa.map((p) => [p.nome, p.preco,
+        p.dados && p.dados.reserva_verificada])));
+  r = await chamar('GET', '/api/dinka02/gestao-outras/lojas');
+  const metaCasa = (r.dados.lojas || [])
+    .find((l) => l.loja === 'casapratica01');
+  console.log('Casa Prática binding/token: binding=' +
+    (metaCasa && metaCasa.binding_presente) + ' token=' +
+    (metaCasa && metaCasa.token_configurado));
+  if (!metaCasa || !metaCasa.binding_presente ||
+      !metaCasa.token_configurado)
+    throw new Error('binding API_CASAPRATICA01 ou secret ' +
+      'CASAPRATICA_ADMIN_TOKEN ausente no Worker dinka02');
+  // Salvar na origem sem resíduo: cria inativo, edita, apaga e
+  // confere que sumiu da Gestão e da vitrine (2 produtos reais).
+  const slugTeste = 'teste-dinka02-' + Date.now();
+  let idTesteCasa = null;
+  try {
+    r = await chamar('POST',
+      '/api/dinka02/gestao-outras/casapratica01/produto',
+      { dados: { nome: 'TESTE DINKA02 (apagar)', slug: slugTeste,
+          descricao: 'registro de teste da publicação',
+          preco: 1, frete_gratis: true, pagamento: 'na entrega',
+          checkout_url: 'https://casapratica01.linkportal' +
+            '.workers.dev/', ativo: false, ordem: 999 } });
+    idTesteCasa = r.dados.id;
+    console.log('criar produto teste Casa Prática: HTTP ' + r.status +
+      ' id=' + idTesteCasa);
+    if (r.status !== 200 || !idTesteCasa)
+      throw new Error('criar na origem Casa Prática falhou: ' +
+        JSON.stringify(r.dados));
+    r = await chamar('POST',
+      '/api/dinka02/gestao-outras/casapratica01/produto',
+      { id: idTesteCasa, dados: { nome: 'TESTE DINKA02 editado',
+          slug: slugTeste, preco: 2, ativo: false } });
+    console.log('editar produto teste Casa Prática: HTTP ' + r.status);
+    if (r.status !== 200)
+      throw new Error('editar na origem Casa Prática falhou: ' +
+        JSON.stringify(r.dados));
+    r = await chamar('GET', '/api/dinka02/gestao-outras/' +
+      'casapratica01/produto/' + idTesteCasa);
+    console.log('ler produto teste editado: HTTP ' + r.status + ' ' +
+      (r.dados.registro && r.dados.registro.nome) + ' R$' +
+      (r.dados.registro && r.dados.registro.preco));
+    if (!r.dados.registro ||
+        r.dados.registro.nome !== 'TESTE DINKA02 editado' ||
+        Number(r.dados.registro.preco) !== 2)
+      throw new Error('edição na origem Casa Prática não persistiu');
+  } finally {
+    if (idTesteCasa) {
+      const del = await chamar('DELETE', '/api/dinka02/gestao-outras/' +
+        'casapratica01/produto/' + idTesteCasa);
+      console.log('apagar produto teste Casa Prática: HTTP ' +
+        del.status);
+    }
+  }
+  r = await chamar('POST',
+    '/api/dinka02/gestao-outras/casapratica01/sincronizar', {});
+  r = await chamar('GET',
+    '/api/dinka02/gestao-outras/casapratica01/tabela/produtos');
+  const casaDepois = r.dados.registros || [];
+  console.log('Casa Prática depois do teste: ' + casaDepois.length +
+    ' produtos (' + casaDepois.map((p) => p.nome).join(' | ') + ')');
+  if (casaDepois.length !== 2 ||
+      casaDepois.some((p) => /TESTE DINKA02/.test(p.nome)))
+    throw new Error('resíduo do teste na Casa Prática');
+  // Catálogo unificado também lê o site real (reserva sai).
+  r = await chamar('POST', '/api/dinka02/sincronizar', {});
+  const fonteCasa = r.dados.fontes && r.dados.fontes.casapratica01;
+  console.log('catálogo unificado Casa Prática: HTTP ' + r.status +
+    ' produtos=' + (fonteCasa && fonteCasa.produtos) +
+    ' erros=' + JSON.stringify(r.dados.erros || []));
+  const catalogoCasa = await (await fetch(
+    url + '/api/dados/produtos?limite=5000')).json();
+  const casaCatalogo = (Array.isArray(catalogoCasa)
+    ? catalogoCasa : []).filter((x) => x.fonte === 'casapratica01');
+  console.log('fonte casapratica01 no catálogo: ' +
+    casaCatalogo.map((x) => x.nome + '=R$' + x.preco +
+      (x.dados && x.dados.reserva_verificada ? ' (reserva)' : ''))
+      .join(' | '));
+  if (!fonteCasa || fonteCasa.produtos !== 2 ||
+      casaCatalogo.length !== 2 ||
+      casaCatalogo.some((x) => x.dados &&
+        x.dados.reserva_verificada))
+    throw new Error('catálogo unificado Casa Prática não é o real');
   r = await chamar('GET', '/api/contencao');
   const canalSiteCasa = (r.dados.canais || []).find((c) =>
     c.tipo === 'site' &&
@@ -435,6 +529,12 @@ async function principal() {
       canalSiteCasa.url !==
         'https://casapratica01.linkportal.workers.dev/')
     throw new Error('canal do site da Casa Prática sem o link novo');
+  if (canalSiteCasa.estado !== 'vinculado')
+    throw new Error('canal Casa Prática — Site não vinculou: ' +
+      canalSiteCasa.estado);
+  if (!canalFbCasa || canalFbCasa.estado !== 'em_recurso')
+    throw new Error('Facebook Casa Prática deveria seguir ' +
+      'em_recurso, está: ' + (canalFbCasa && canalFbCasa.estado));
   console.log('página contém inventário v1.6.0: ' +
     ['inventário das 13', 'Casa Prática — Site',
      'casapratica01.linkportal.workers.dev',

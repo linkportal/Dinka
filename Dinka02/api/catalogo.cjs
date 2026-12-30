@@ -300,15 +300,25 @@ function mapearProdutoCasaPratica(p, reservaVerificada) {
     comissao: numero(p.comissao),
     link_checkout: texto(p.link_checkout || p.checkout_url ||
       p.link || FONTES.casapratica01.base + '/'),
-    condicao: texto(p.condicao),
+    // Site real: frete_gratis + pagamento viram a condição.
+    condicao: texto(p.condicao) || [p.frete_gratis ? 'frete grátis' : '',
+      p.pagamento ? 'paga ' + texto(p.pagamento) : '']
+      .filter(Boolean).join(', '),
     fonte: 'casapratica01',
-    origem_id: texto(p.origem_id || p.id || slug(p.nome || p.name)),
+    // Slug é a identidade estável no site (unique lá); a reserva
+    // verificada usa o slug do nome p/ cair na mesma linha.
+    origem_id: texto(p.slug) ||
+      (reservaVerificada ? slug(p.nome || p.name)
+        : texto(p.origem_id || p.id || slug(p.nome || p.name))),
     ativo: p.ativo !== false && p.active !== false &&
       p.status !== 'inactive',
     dados: Object.assign({}, p.dados || {}, {
       origem_interna: 'Logzz02',
       site: FONTES.casapratica01.base + '/',
       reserva_verificada: Boolean(reservaVerificada),
+      slug: texto(p.slug), descricao: texto(p.descricao),
+      frete_gratis: p.frete_gratis != null ? Boolean(p.frete_gratis) : null,
+      pagamento: texto(p.pagamento),
       stock: numero(p.estoque != null ? p.estoque : p.stock),
     }),
   };
@@ -553,6 +563,22 @@ async function sincronizarCatalogo(opcoes) {
             condicao: prod.condicao, fonte: prod.fonte,
             origem_id: prod.origem_id, ativo: prod.ativo,
             dados: prod.dados || {} })))]);
+      }
+      // Casa Prática com catálogo real do site: a reserva
+      // verificada antiga (origem_id do fornecedor) sai do
+      // catálogo unificado — produto real não duplica com reserva.
+      // Só apaga linha marcada reserva_verificada fora da lista
+      // real; nada mais é apagado na sincronização.
+      if (fonte === 'casapratica01' && prods.length &&
+          prods.every((prod) => !(prod.dados &&
+            prod.dados.reserva_verificada))) {
+        const idsReais = prods.map((prod) => prod.origem_id);
+        await exec(`delete from produtos where fonte = 'casapratica01'
+          and coalesce(dados->>'reserva_verificada', 'false') = 'true'
+          and origem_id <> all($1::text[])`, [idsReais]).catch(() => []);
+        await exec(`delete from categorias
+          where fonte = 'casapratica01' and origem_id <> all($1::text[])`,
+          [categorias.map((c) => c.origem_id)]).catch(() => []);
       }
       for (const prod of prods) {
         resumo.produtos++;
